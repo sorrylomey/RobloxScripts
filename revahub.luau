@@ -112,7 +112,7 @@ local DEFAULTS = {
     fogDensity = 0.15, fogHaze = 0, fogEdit = false, weather = 1, skybox = 1, noDeathBlur = false, noBloom = false,
     noSunRays = false, noDof = false, noColorCorr = false,
     -- settings
-    lang = "en", langIdx = 1, scale = 1, menuKey = "RightShift",
+    lang = "en", langIdx = 1, scale = 1, menuKey = "RightShift", binds = {},
 }
 
 local C = {}
@@ -148,7 +148,7 @@ local OPTS = {
     bones = { "Head", "UpperTorso", "HumanoidRootPart" },
     farmMode = { "Loot & Sell (Smart)", "Loot Only", "Sell Only" },
     navigation = { "Smart Pathfind (Legit)", "Direct Glide", "Teleport" },
-    noclipMode = { "Phase Glide", "Simple" },
+    noclipMode = { "Phase Glide", "Simple", "Legit" },
     weather = { "Default", "Clear", "Foggy" },
     skybox = { "Default", "Sunset", "Night" },
     lang = { "English", "Русский" },
@@ -224,7 +224,7 @@ local RU = {
     ["Loot & Sell (Smart)"] = "Лут и продажа (умная)", ["Loot Only"] = "Только лут",
     ["Sell Only"] = "Только продажа", ["Smart Pathfind (Legit)"] = "Умный путь (легальный)",
     ["Direct Glide"] = "Прямой полёт", ["Teleport"] = "Телепорт", ["Phase Glide"] = "Фаза-полёт",
-    ["Simple"] = "Простой", ["Default"] = "Стандарт", ["Clear"] = "Ясно", ["Foggy"] = "Туманно",
+    ["Simple"] = "Простой", ["Legit"] = "Легит", ["Default"] = "Стандарт", ["Clear"] = "Ясно", ["Foggy"] = "Туманно",
     ["Sunset"] = "Закат", ["Night"] = "Ночь",
 }
 
@@ -238,6 +238,8 @@ local unloaded = false
 local collapsed = false
 local menuShown = true
 local captureField = nil
+local bindCapture = nil
+local toggleRefs = {}
 local heldKeys = {}
 local captures = {}
 local statusSet = {}
@@ -1269,91 +1271,15 @@ local function buildUI()
         task.defer(rebuildUI)
     end
 
-    -- ===== COMBAT =====
-    local sc = makePage("combat")
-    section(sc, "SILENT AIM")
-    wToggle(sc, "silent", "Silent Aim Enabled")
-    wToggle(sc, "autoShoot", "Auto Shoot")
-    wToggle(sc, "silentFovLimit", "Use FOV Limit")
-    wToggle(sc, "silentFovCircle", "Draw FOV Circle")
-    wSlider(sc, "silentFov", "Silent FOV Radius", 20, 400, 1, "%d")
-    wCycler(sc, "targetBone", "Target Bone", OPTS.bones)
-    wSlider(sc, "hitChance", "Hit Chance (%)", 1, 100, 1, "%d")
-    wToggle(sc, "targetNpcs", "Target NPCs")
-    section(sc, "CAMERA AIMBOT")
-    wToggle(sc, "aimbot", "Aimbot Enabled")
-    wKeybind(sc, "holdKey", "Hold Key")
-    wToggle(sc, "aimFovLimit", "Use FOV Limit")
-    wToggle(sc, "aimFovCircle", "Draw FOV Circle")
-    wSlider(sc, "aimFov", "Aimbot FOV Radius", 20, 500, 1, "%d")
-    wSlider(sc, "smoothness", "Smoothness", 0.05, 2, 0.01, "%.2f")
-    wCycler(sc, "aimBone", "Aimbot Bone", OPTS.bones)
-    section(sc, "WEAPON MODS")
-    wToggle(sc, "noRecoil", "No Recoil")
-    wToggle(sc, "noSpread", "No Spread")
-    wToggle(sc, "noSway", "No Sway")
-    wToggle(sc, "instantEquip", "Instant Equip")
-    wToggle(sc, "fireRateBoost", "Fire Rate Boost")
-    wSlider(sc, "fireRateMult", "Fire Rate Mult", 0.5, 5, 0.05, "%.2f")
-    wToggle(sc, "punchBoost", "Punch Speed Boost")
-    wSlider(sc, "punchMult", "Punch Speed Mult", 0.5, 10, 0.1, "%.1f")
-    section(sc, "TARGET FILTERS")
-    wToggle(sc, "teamCheck", "Team Check")
-    wToggle(sc, "wallCheck", "Wall Check")
-    wToggle(sc, "aliveCheck", "Alive Check")
-    wToggle(sc, "ignoreDowned", "Ignore Downed / Arrested")
-    wToggle(sc, "targetCars", "Target Players in Cars")
-
-    -- ===== LOOT & FARM =====
-    sc = makePage("loot")
-    section(sc, "LOOT AURA")
-    wStatus(sc, "loot", "Idle")
-    wToggle(sc, "lootAura", "Auto Loot Aura")
-    wToggle(sc, "instaLoot", "Insta Loot (0s Items)")
-    wToggle(sc, "autoHoldE", "Auto-Hold on Tap [E]")
-    wToggle(sc, "containerAuto", "Container Auto-Take")
-    wToggle(sc, "fastBatch", "Fast Batch / No Delay")
-    wToggle(sc, "highValueOnly", "High-Value Only")
-    wSlider(sc, "auraMin", "Aura Min Value ($)", 0, 100000, 10, "%d")
-    wSlider(sc, "auraRadius", "Aura Radius (studs)", 1, 60, 1, "%d")
-    wToggle(sc, "includeSafes", "Include Safes & Crates")
-    wToggle(sc, "includeDeathBags", "Include DeathBags")
-    section(sc, "AUTO FARM")
-    wStatus(sc, "farm", "Idle")
-    wToggle(sc, "farm", "Auto Farm Enabled")
-    wCycler(sc, "farmMode", "Farm Mode", OPTS.farmMode)
-    wCycler(sc, "navigation", "Navigation", OPTS.navigation)
-    wSlider(sc, "farmSpeed", "Farm Glide Speed", 4, 60, 1, "%d")
-    wToggle(sc, "autoMask", "Auto Mask (Criminal)")
-    wToggle(sc, "autoSell", "Auto Sell When Full")
-    wToggle(sc, "keepTools", "Keep Tools & Keys")
-    wToggle(sc, "autoDoors", "Auto Open Doors")
-    wToggle(sc, "fastPrompt", "Fast Prompt Trigger")
-    wToggle(sc, "avoidPolice", "Avoid Police Nearby")
-    wSlider(sc, "policeRadius", "Police Avoid Radius", 5, 200, 1, "%d")
-    wSlider(sc, "farmMin", "Farm Min Value ($)", 0, 100000, 10, "%d")
-
-    -- ===== MOVEMENT =====
-    sc = makePage("movement")
-    section(sc, "COLLISION & PHASE")
-    wStatus(sc, "move", "Ready")
-    wToggle(sc, "noclip", "Noclip [N]")
-    wCycler(sc, "noclipMode", "Noclip Mode", OPTS.noclipMode)
-    wSlider(sc, "glide", "Glide Speed (st/s)", 4, 60, 1, "%d")
-    wSlider(sc, "vSpeed", "Vertical Speed (st/s)", 1, 40, 1, "%d")
-    wToggle(sc, "hover", "Mid-Air Hover")
-    wToggle(sc, "autoOpenDoors", "Auto Open Unlocked Doors")
-    wToggle(sc, "serverGuard", "Server Hold Guard")
-    wKeybind(sc, "noclipKey", "Noclip Keybind")
-    section(sc, "QUICK VERTICAL MOVE")
-    wButton(sc, "Surface Up to Floor [H]", "Surface Up", actionSurfaceUp)
-    wButton(sc, "Dive Down (-10 studs)", "Dive Down", actionDiveDown)
-
     -- ===== VISUALS =====
-    sc = makePage("visuals")
+    local sc = makePage("visuals")
     section(sc, "PLAYER ESP")
-    wToggle(sc, "esp", "Player ESP Enabled")
-    wToggle(sc, "espBoxes", "2D Boxes")
+    wToggle(sc, "esp", "ESP")
+    wToggle(sc, "espPolice", "Police ESP")
+    wToggle(sc, "espCriminal", "Criminal ESP")
+    wToggle(sc, "espPeaceful", "Peaceful ESP")
+    wToggle(sc, "espBoxes", "Box")
+    wToggle(sc, "espBoxFill", "Box fill")
     wToggle(sc, "espNames", "Names & Role")
     wToggle(sc, "espHealth", "Health Bars")
     wToggle(sc, "espWeapon", "Equipped Weapon")
@@ -1387,6 +1313,83 @@ local function buildUI()
     wToggle(sc, "noDof", "Disable DepthOfField", applyWorld)
     wToggle(sc, "noColorCorr", "Disable ColorCorrection", applyWorld)
 
+    -- ===== AIM =====
+    sc = makePage("aim")
+    section(sc, "SILENT AIM")
+    wToggle(sc, "silent", "Silent Aim Enabled")
+    wToggle(sc, "autoShoot", "Auto Shoot")
+    wToggle(sc, "silentFovLimit", "Use FOV Limit")
+    wToggle(sc, "silentFovCircle", "Draw FOV Circle")
+    wSlider(sc, "silentFov", "Silent FOV Radius", 20, 400, 1, "%d")
+    wCycler(sc, "targetBone", "Target Bone", OPTS.bones)
+    wSlider(sc, "hitChance", "Hit Chance (%)", 1, 100, 1, "%d")
+    wToggle(sc, "targetNpcs", "Target NPCs")
+    section(sc, "CAMERA AIMBOT")
+    wToggle(sc, "aimbot", "Aimbot Enabled")
+    wKeybind(sc, "holdKey", "Hold Key")
+    wToggle(sc, "aimFovLimit", "Use FOV Limit")
+    wToggle(sc, "aimFovCircle", "Draw FOV Circle")
+    wSlider(sc, "aimFov", "Aimbot FOV Radius", 20, 500, 1, "%d")
+    wSlider(sc, "smoothness", "Smoothness", 0.05, 2, 0.01, "%.2f")
+    wCycler(sc, "aimBone", "Aimbot Bone", OPTS.bones)
+    section(sc, "TARGET FILTERS")
+    wToggle(sc, "teamCheck", "Team Check")
+    wToggle(sc, "wallCheck", "Wall Check")
+    wToggle(sc, "aliveCheck", "Alive Check")
+    wToggle(sc, "ignoreDowned", "Ignore Downed / Arrested")
+    wToggle(sc, "targetCars", "Target Players in Cars")
+
+    -- ===== RAGE =====
+    sc = makePage("rage")
+    section(sc, "WEAPON MODS")
+    wToggle(sc, "noRecoil", "No Recoil")
+    wToggle(sc, "noSpread", "No Spread")
+    wToggle(sc, "noSway", "No Sway")
+    wToggle(sc, "instantEquip", "Instant Equip")
+    wToggle(sc, "fireRateBoost", "Fire Rate Boost")
+    wSlider(sc, "fireRateMult", "Fire Rate Mult", 0.5, 5, 0.05, "%.2f")
+    wToggle(sc, "punchBoost", "Punch Speed Boost")
+    wSlider(sc, "punchMult", "Punch Speed Mult", 0.5, 10, 0.1, "%.1f")
+    section(sc, "LOOT AURA")
+    wStatus(sc, "loot", "Idle")
+    wToggle(sc, "lootAura", "Auto Loot Aura")
+    wToggle(sc, "instaLoot", "Insta Loot (0s Items)")
+    wToggle(sc, "autoHoldE", "Auto-Hold on Tap [E]")
+    wToggle(sc, "containerAuto", "Container Auto-Take")
+    wToggle(sc, "fastBatch", "Fast Batch / No Delay")
+    wToggle(sc, "highValueOnly", "High-Value Only")
+    wSlider(sc, "auraMin", "Aura Min Value ($)", 0, 100000, 10, "%d")
+    wSlider(sc, "auraRadius", "Aura Radius (studs)", 1, 60, 1, "%d")
+    wToggle(sc, "includeSafes", "Include Safes & Crates")
+    wToggle(sc, "includeDeathBags", "Include DeathBags")
+    section(sc, "AUTO FARM")
+    wStatus(sc, "farm", "Idle")
+    wToggle(sc, "farm", "Auto Farm Enabled")
+    wCycler(sc, "farmMode", "Farm Mode", OPTS.farmMode)
+    wCycler(sc, "navigation", "Navigation", OPTS.navigation)
+    wSlider(sc, "farmSpeed", "Farm Glide Speed", 4, 60, 1, "%d")
+    wToggle(sc, "autoMask", "Auto Mask (Criminal)")
+    wToggle(sc, "autoSell", "Auto Sell When Full")
+    wToggle(sc, "keepTools", "Keep Tools & Keys")
+    wToggle(sc, "autoDoors", "Auto Open Doors")
+    wToggle(sc, "fastPrompt", "Fast Prompt Trigger")
+    wToggle(sc, "avoidPolice", "Avoid Police Nearby")
+    wSlider(sc, "policeRadius", "Police Avoid Radius", 5, 200, 1, "%d")
+    wSlider(sc, "farmMin", "Farm Min Value ($)", 0, 100000, 10, "%d")
+    section(sc, "COLLISION & PHASE")
+    wStatus(sc, "move", "Ready")
+    wToggle(sc, "noclip", "Noclip [N]")
+    wCycler(sc, "noclipMode", "Noclip Mode", OPTS.noclipMode)
+    wSlider(sc, "glide", "Glide Speed (st/s)", 4, 60, 1, "%d")
+    wSlider(sc, "vSpeed", "Vertical Speed (st/s)", 1, 40, 1, "%d")
+    wToggle(sc, "hover", "Mid-Air Hover")
+    wToggle(sc, "autoOpenDoors", "Auto Open Unlocked Doors")
+    wToggle(sc, "serverGuard", "Server Hold Guard")
+    wKeybind(sc, "noclipKey", "Noclip Keybind")
+    section(sc, "QUICK VERTICAL MOVE")
+    wButton(sc, "Surface Up to Floor [H]", "Surface Up", actionSurfaceUp)
+    wButton(sc, "Dive Down (-10 studs)", "Dive Down", actionDiveDown)
+
     -- ===== SETTINGS =====
     sc = makePage("settings")
     section(sc, "LANGUAGE")
@@ -1408,13 +1411,14 @@ local function buildUI()
     -- ---------- tabs ----------
     local function showTab(id)
         curTab = id
+        pageTitle.Text = T(TAB_TITLES[id] or "")
         for pid, p in pairs(pages) do p.Visible = (pid == id) end
         for tid, it in pairs(navRef) do
             local on = (tid == id)
             it.bar.Visible = on
-            it.label.TextColor3 = on and WHITE or COL.muted
+            it.label.TextColor3 = on and COL.text or COL.muted
             it.label.Font = on and Enum.Font.GothamSemibold or Enum.Font.Gotham
-            it.item.BackgroundTransparency = on and 0.6 or 1
+            it.item.BackgroundTransparency = on and 0.3 or 1
         end
     end
     for tid, it in pairs(navRef) do
@@ -1428,16 +1432,21 @@ local function buildUI()
         Name = "RobRushLogo",
         Size = UDim2.fromOffset(44, 44),
         Position = lpos,
-        BackgroundColor3 = COL.bar,
+        BackgroundColor3 = COL.bg,
         BorderSizePixel = 0,
         Text = "",
         AutoButtonColor = false,
     }, PARENT)
-    corner(logoBtn, 10)
-    N("UIStroke", { Color = COL.blue, Thickness = 1, Transparency = 0.35 }, logoBtn)
-    local lin = N("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(28, 28), BackgroundColor3 = COL.blue, BorderSizePixel = 0 }, logoBtn)
-    corner(lin, 7)
-    N("TextLabel", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 10, Text = "RR", TextColor3 = WHITE }, lin)
+    corner(logoBtn, 12)
+    N("UIStroke", { Color = COL.stroke, Thickness = 1, Transparency = 0.1 }, logoBtn)
+    local lin = N("ImageLabel", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(32, 32), BackgroundTransparency = 1, Image = "", ScaleType = Enum.ScaleType.Crop }, logoBtn)
+    corner(lin, 8)
+    pcall(function()
+        local thumb = Players:GetUserThumbnailAsync(LP.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size48x48)
+        if thumb then lin.Image = thumb end
+    end)
+    local ldot = N("Frame", { Position = UDim2.fromOffset(31, 31), Size = UDim2.fromOffset(10, 10), BackgroundColor3 = COL.green, BorderSizePixel = 0 }, logoBtn)
+    corner(ldot, 5)
 
     do
         local dragging, off, moved = false, Vector2.new(), false
@@ -1527,10 +1536,78 @@ RunService.RenderStepped:Connect(function()
     if canDraw then pcall(updateESP) end
 end)
 
--- camera aimbot
+-- ====================== NO RECOIL / NO SWAY ======================
+-- measured from the game: recoil = camera pitch-up (+0.03..0.19 deg/frame, ~+0.8 deg per burst)
+-- with a spring recovery (-0.243 deg steps). We cancel the script-driven part at camera priority +1.
+local nr = { lastP = nil, lastY = nil, sensP = nil, sensY = nil, guard = false }
+
+local function recoilStep(dt)
+    local cam = Workspace.CurrentCamera
+    if not cam then return end
+    local look = cam.CFrame.LookVector
+    local p = math.deg(math.asin(math.clamp(look.Y, -1, 1)))
+    local y = math.deg(math.atan2(-look.X, -look.Z))
+    if nr.lastP == nil then
+        nr.lastP, nr.lastY = p, y
+        return
+    end
+    local dp = p - nr.lastP
+    local dy = y - nr.lastY
+    if dy > 180 then dy = dy - 360 elseif dy < -180 then dy = dy + 360 end
+
+    local md = Vector2.new(0, 0)
+    pcall(function() md = UserInputService:GetMouseDelta() end)
+
+    local ch = LP.Character
+    local hasTool = ch ~= nil and ch:FindFirstChildOfClass("Tool") ~= nil
+    local firing = UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+
+    -- learn mouse sensitivity (deg per pixel) while not shooting
+    if not firing then
+        if math.abs(md.Y) >= 4 then
+            local k = dp / md.Y
+            if k < -0.02 and k > -3 then
+                nr.sensP = nr.sensP and (nr.sensP * 0.92 + k * 0.08) or k
+            end
+        end
+        if math.abs(md.X) >= 4 then
+            local k = dy / md.X
+            if k < -0.02 and k > -3 then
+                nr.sensY = nr.sensY and (nr.sensY * 0.92 + k * 0.08) or k
+            end
+        end
+    end
+
+    if (C.noRecoil or C.noSway) and hasTool then
+        if firing then nr.guard = true end
+        if nr.guard then
+            local sp = nr.sensP or -0.25
+            local sy = nr.sensY or -0.25
+            local recP = C.noRecoil and (dp - sp * md.Y) or 0
+            local recY = C.noSway and (dy - sy * md.X) or 0
+            if firing or math.abs(recP) > 0.04 or math.abs(recY) > 0.04 then
+                if math.abs(recP) > 0.005 or math.abs(recY) > 0.005 then
+                    cam.CFrame = cam.CFrame * CFrame.Angles(-math.rad(recP), -math.rad(recY), 0)
+                    p = p - recP
+                    y = y - recY
+                end
+            else
+                nr.guard = false
+            end
+        end
+    else
+        nr.guard = false
+    end
+
+    nr.lastP, nr.lastY = p, y
+end
+
+-- camera aimbot + recoil compensation (runs after the game's camera scripts)
 pcall(function()
     RunService:BindToRenderStep("RRHUB_AIM", Enum.RenderPriority.Camera.Value + 1, function(dt)
-        if unloaded or not C.aimbot then return end
+        if unloaded then return end
+        pcall(recoilStep, dt)
+        if not C.aimbot then return end
         if not keyDown(tostring(C.holdKey)) then return end
         local cam = Workspace.CurrentCamera
         if not cam then return end
