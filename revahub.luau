@@ -128,7 +128,7 @@ local DEFAULTS = {
     -- movement
     noclip = false, noclipKey = "None",
     noclipBoostKey = "LeftShift", boostMult = 1.3,
-    noclipCar = false, noclipCarKey = "None", carSpeed = 40, carMouseLock = true,
+    noclipCar = false, noclipCarKey = "None", carSpeed = 40, carMouseLock = true, carAutoSpeed = true,
     antiFall = true, stopCar = true,
     bhop = false, bhopBoost = 1.15, autoStrafe = false, autoStrafePower = 12, wsEnable = false, walkspeed = 16, maxSpeed = 26,
     -- visuals
@@ -332,6 +332,8 @@ local RU = {
     ["Hold LShift: max Bhop Boost + Auto Strafe (capped by Max Speed)"] = "Держи LShift: макс. буст бхопа + макс. авто-стрейф (в пределах макс. скорости)",
     ["Reset Settings"] = "Сбросить настройки", ["Reset"] = "Сброс",
     ["Safe car speed: up to ~55 (higher = ban risk)"] = "Безопасная скорость авто: до ~55 (выше — риск бана)",
+    ["Auto: Car Max Speed"] = "Авто: макс. скорость машины",
+    ["Uses the car's own top speed (learned while driving + car data)"] = "Родная макс. скорость машины (запоминается при обычной езде + данные машины)",
     ["Aimbot Enabled"] = "Аимбот", ["Hold Key"] = "Клавиша удержания",
     ["Aimbot FOV Radius"] = "Радиус FOV аимбота", ["Smoothness"] = "Плавность",
     ["Aimbot Bone"] = "Кость аимбота", ["No Recoil"] = "Без отдачи",
@@ -2733,6 +2735,8 @@ local function buildUI()
     local fNcCar = wToggle(sc, "noclipCar", "Noclip Car")
     openGroup(fNcCar, "noclipCar")
     wSlider(sc, "carSpeed", "Car Speed", 8, 90, 2, "%d")
+    wToggle(sc, "carAutoSpeed", "Auto: Car Max Speed", nil, true)
+    wNote(sc, "Uses the car's own top speed (learned while driving + car data)")
     wKeybind(sc, "noclipBoostKey", "Boost Key")
     wSlider(sc, "boostMult", "Boost Mult", 1.0, 2.0, 0.1, "%.1f")
     wToggle(sc, "carMouseLock", "Lock Mouse in Car", nil, true)
@@ -3276,6 +3280,56 @@ local function finishCarNoclip()
     doRestore()
 end
 
+-- ====================== CAR TOP SPEED (Noclip Car: Auto) ======================
+-- Auto mode keeps noclip-car speed at the car's own top speed (no speed-flag):
+-- 1) explicit "MaxSpeed"/"TopSpeed" attributes / values on the car, if the game has them
+-- 2) otherwise the fastest speed you actually reached driving this car normally (measured passively)
+local carSpeedData = setmetatable({}, { __mode = "k" })
+
+local function carScanMax(model, seat)
+    local d = carSpeedData[model]
+    if not d then d = {}; carSpeedData[model] = d end
+    local now = os.clock()
+    if d.attrAt and now - d.attrAt < 5 then return d.attrMax end
+    d.attrAt = now
+    local best = nil
+    local function consider(k, v)
+        local lk = string.lower(tostring(k or ""))
+        local isMax = lk:find("maxspeed", 1, true) or lk:find("topspeed", 1, true) or lk:find("max_speed", 1, true) or lk:find("top_speed", 1, true) or lk:find("speedmax", 1, true)
+        if not isMax then return end
+        local num = nil
+        if type(v) == "number" then num = v
+        elseif type(v) == "string" then num = tonumber(string.match(v, "%d+%.?%d*")) end
+        if num and num > 4 and num < 400 then
+            if not best or num > best then best = num end
+        end
+    end
+    pcall(function()
+        for k, v in pairs(seat:GetAttributes()) do consider(k, v) end
+    end)
+    pcall(function()
+        for k, v in pairs(model:GetAttributes()) do consider(k, v) end
+    end)
+    pcall(function()
+        for _, ch in ipairs(model:GetChildren()) do
+            if ch:IsA("NumberValue") or ch:IsA("IntValue") or ch:IsA("StringValue") then
+                consider(ch.Name, ch.Value)
+            end
+        end
+    end)
+    d.attrMax = best
+    return best
+end
+
+local function carAutoLimit(model, seat)
+    local d = carSpeedData[model]
+    if not d then d = {}; carSpeedData[model] = d end
+    local am = carScanMax(model, seat)
+    if am then return am end
+    if d.realMax and d.realMax > 12 then return d.realMax * 0.97 end
+    return nil
+end
+
 RunService.Heartbeat:Connect(function(dt)
     if unloaded then return end
     acc.npc = acc.npc + dt
@@ -3376,13 +3430,30 @@ RunService.Heartbeat:Connect(function(dt)
         local cch, chrp, chum = getChar()
         local seat = nil
         if cch and chum then pcall(function() seat = chum.SeatPart end) end
+        local carModel = nil
+        if seat then
+            local cm = seat
+            while cm.Parent and cm.Parent:IsA("Model") do cm = cm.Parent end
+            carModel = (cm and cm:IsA("Model")) and cm or seat
+        end
+        -- normal driving (noclip off): remember the real top speed of this car for "Auto: Car Max Speed"
+        if seat and carModel and not carOn then
+            pcall(function()
+                local d = carSpeedData[carModel]
+                if not d then d = {}; carSpeedData[carModel] = d end
+                local rp0 = seat.AssemblyRootPart or seat
+                local v0 = rp0.AssemblyLinearVelocity
+                local h0 = math.sqrt(v0.X * v0.X + v0.Z * v0.Z)
+                if h0 > 4 and h0 < 150 then
+                    d.realMax = math.max(d.realMax or 0, h0)
+                end
+            end)
+        end
         if carOn and seat then
             local rp = nil
             pcall(function() rp = seat.AssemblyRootPart end)
             if not rp then rp = seat end
-            local cm = seat
-            while cm.Parent and cm.Parent:IsA("Model") do cm = cm.Parent end
-            local carModel = (cm and cm:IsA("Model")) and cm or seat
+            carModel = carModel or seat
             if carActive and carTarget ~= carModel then
                 restoreCarCollisions()
                 carActive = false
@@ -3407,6 +3478,10 @@ RunService.Heartbeat:Connect(function(dt)
             local d = (UserInputService:IsKeyDown(Enum.KeyCode.D) and 1 or 0) - (UserInputService:IsKeyDown(Enum.KeyCode.A) and 1 or 0)
             local up = (UserInputService:IsKeyDown(Enum.KeyCode.Space) and 1 or 0) - (UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) and 1 or 0)
             local spd = math.min(math.clamp(tonumber(C.carSpeed) or 40, 8, 90) * boost, 90)
+            if C.carAutoSpeed then
+                local lim = carAutoLimit(carModel, seat)
+                if lim then spd = math.min(spd, lim) end
+            end
             local v = (fwd * w + right * d) * spd + Vector3.new(0, up * spd * 0.6, 0)
             if v.Magnitude > 0.05 then
                 rp.CFrame = rp.CFrame + v * dt
