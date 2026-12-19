@@ -111,7 +111,7 @@ local DEFAULTS = {
     silent = false, autoShoot = false, silentFovLimit = true, silentFovCircle = true,
     silentFov = 140, targetBone = 1, hitChance = 100, targetNpcs = false, pixelAim = true,
     silentFovColor = 1, aimFovColor = 2,
-    triggerBot = false, rageSilent = false,
+    rageSilent = false,
     -- combat :: camera aimbot
     aimbot = false, holdKey = "RightMouse", aimFovLimit = true, aimFovCircle = false,
     aimFov = 160, smoothMode = 5, aimBone = 1, aimDist = 600, wallShoot = true,
@@ -1843,6 +1843,7 @@ local function buildUI()
     local searchText = ""
     local applyFilter = nil
     local activeGroup = nil
+    local fmeta = {}
 
     local SIDE = 160
 
@@ -2073,21 +2074,24 @@ local function buildUI()
     end
     local function openGroup(f, key)
         if not f then activeGroup = nil; return nil end
-        local pad = (f._noBind and 56 or 100) + 16
-        if f._label then pcall(function() f._label.Size = UDim2.new(1, -pad, 1, 0) end) end
+        local meta = fmeta[f]
+        if not meta then meta = {}; fmeta[f] = meta end
+        local noBind = meta.noBind == true
+        local pad = (noBind and 56 or 100) + 16
+        if meta.label then pcall(function() meta.label.Size = UDim2.new(1, -pad, 1, 0) end) end
         local arrow = N("TextButton", {
-            AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -(f._noBind and 56 or 100), 0.5, 0), Size = UDim2.fromOffset(16, 20),
+            AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -(noBind and 56 or 100), 0.5, 0), Size = UDim2.fromOffset(16, 20),
             BackgroundTransparency = 1, Text = ">", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = COL.muted,
             AutoButtonColor = false, Rotation = 90,
         }, f)
         local g = { parent = f, arrow = arrow, rows = {}, expanded = false, key = key }
         groups[#groups + 1] = g
-        f._group = g
+        meta.group = g
         local function flip() setGroupOpen(g, not g.expanded) end
         arrow.MouseButton1Click:Connect(flip)
         arrow.MouseButton2Click:Connect(flip)
-        if f._btn then f._btn.MouseButton2Click:Connect(flip) end
-        if f._chip then f._chip.MouseButton2Click:Connect(flip) end
+        if meta.btn then meta.btn.MouseButton2Click:Connect(flip) end
+        if meta.chip then meta.chip.MouseButton2Click:Connect(flip) end
         activeGroup = g
         return g
     end
@@ -2098,8 +2102,7 @@ local function buildUI()
     local function wToggle(sc, key, labelKey, cb, noBind)
         local f = card(sc, 36)
         local lbl = rowLabel(f, T(labelKey), noBind and 56 or 100)
-        f._label = lbl
-        f._noBind = noBind
+        fmeta[f] = { label = lbl, noBind = noBind }
         local sw = N("Frame", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -12, 0.5, 0), Size = UDim2.fromOffset(36, 18), BackgroundColor3 = COL.off, BorderSizePixel = 0 }, f)
         corner(sw, 9)
         local knob = N("Frame", { Size = UDim2.fromOffset(14, 14), Position = UDim2.new(0, 2, 0.5, -7), BackgroundColor3 = WHITE, BorderSizePixel = 0 }, sw)
@@ -2112,7 +2115,7 @@ local function buildUI()
         end
         paint(false)
         local btn = N("TextButton", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "", AutoButtonColor = false }, f)
-        f._btn = btn
+        if fmeta[f] then fmeta[f].btn = btn end
         btn.MouseButton1Click:Connect(function()
             on = not on
             C[key] = on
@@ -2144,7 +2147,7 @@ local function buildUI()
                 bindCapture = key
                 clbl.Text = "..."
             end)
-            f._chip = chip
+            if fmeta[f] then fmeta[f].chip = chip end
             ref.repaintBind = paintBind
         else
             C.binds[key] = nil
@@ -2319,7 +2322,7 @@ local function buildUI()
     -- ===== VISUALS =====
     local sc = makePage("visuals")
     section(sc, "PLAYER ESP")
-    local fEsp = wToggle(sc, "esp", "ESP")
+    local fEsp = wToggle(sc, "esp", "ESP", nil, true)
     openGroup(fEsp, "esp")
     wToggle(sc, "espBoxes", "Box", nil, true)
     wSlider(sc, "espThickness", "Box Thickness", 0.5, 4, 0.5, "%.1f")
@@ -2366,7 +2369,7 @@ local function buildUI()
     section(sc, "SILENT AIM")
     local fSilent = wToggle(sc, "silent", "Silent Aim Enabled")
     openGroup(fSilent, "silent")
-    wToggle(sc, "autoShoot", "Auto Shoot")
+    wToggle(sc, "autoShoot", "Auto Shoot", nil, true)
     wToggle(sc, "pixelAim", "Pixel Aim", nil, true)
     wCycler(sc, "targetBone", "Target Bone", OPTS.bones)
     wSlider(sc, "hitChance", "Hit Chance (%)", 1, 100, 1, "%d")
@@ -2374,9 +2377,8 @@ local function buildUI()
     wToggle(sc, "silentFovCircle", "Draw FOV Circle", nil, true)
     wSlider(sc, "silentFov", "Silent FOV Radius", 20, 400, 1, "%d")
     wCycler(sc, "silentFovColor", "Silent FOV Color", OPTS.fovcolor)
-    wToggle(sc, "rageSilent", "Rage Silent")
-    wToggle(sc, "wallShoot", "Shoot Through Walls")
-    wToggle(sc, "triggerBot", "Trigger Bot")
+    wToggle(sc, "rageSilent", "Rage Silent", nil, true)
+    wToggle(sc, "wallShoot", "Shoot Through Walls", nil, true)
     wSlider(sc, "aimDist", "Aim Max Distance", 50, 1500, 25, "%d")
     closeGroup()
     section(sc, "CAMERA AIMBOT")
@@ -2644,7 +2646,6 @@ end)
 
 -- ====================== LOOPS ======================
 local lastShot = 0
-local lastTrigger = 0
 local hadSilentTarget = false
 RunService.RenderStepped:Connect(function()
     if unloaded then return end
@@ -2697,19 +2698,6 @@ RunService.RenderStepped:Connect(function()
         silentPos = nil
         silentChar = nil
         hadSilentTarget = false
-    end
-    -- trigger bot: auto-shoots when a target is under the crosshair
-    if C.triggerBot and os.clock() - lastTrigger > 0.09 then
-        local cam = Workspace.CurrentCamera
-        if cam then
-            local bone = OPTS.bones[math.floor(tonumber(C.targetBone) or 1)] or "Head"
-            local okT, tt, tpos = pcall(findTarget, bone, 14, true)
-            if okT and tt and tpos then
-                lastTrigger = os.clock()
-                lastShotInput = lastTrigger
-                if type(mouse1click) == "function" then pcall(mouse1click) end
-            end
-        end
     end
     if canDraw then pcall(updateESP) end
 end)
