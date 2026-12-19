@@ -127,10 +127,10 @@ local DEFAULTS = {
     auraRadius = 10,
     -- movement
     noclip = false, noclipKey = "None",
-    noclipBoostKey = "LeftShift", boostMult = 1.5,
-    noclipCar = false, noclipCarKey = "None", carSpeed = 24, carMouseLock = true,
+    noclipBoostKey = "LeftShift", boostMult = 1.3,
+    noclipCar = false, noclipCarKey = "None", carSpeed = 40, carMouseLock = true,
     antiFall = true, stopCar = true,
-    bhop = false, bhopBoost = 1.15, autoStrafe = false, autoStrafePower = 12, wsEnable = false, walkspeed = 16, maxSpeed = 60,
+    bhop = false, bhopBoost = 1.15, autoStrafe = false, autoStrafePower = 12, wsEnable = false, walkspeed = 16, maxSpeed = 26,
     -- visuals
     esp = false, espBoxes = true, espBoxFill = true, colorRole = true, espHealth = true, espDist = true,
     espNames = true, espThickness = 1.6, espTextSize = 13, espFillAlpha = 0.88,
@@ -311,10 +311,10 @@ local RU = {
     ["Bhop"] = "Бхоп (авто-прыжок)", ["Bhop Boost"] = "Буст бхопа", ["Walk Speed"] = "Скорость бега",
     ["Auto Strafe"] = "Авто-стрейф", ["Auto Strafe Power"] = "Сила авто-стрейфа",
     ["Max Speed"] = "Макс. скорость", ["Max Speed (server cap)"] = "Макс. скорость сервера",
-    ["Server max speed, best to use: 40-55"] = "Макс. скорость сервера, лучше юзать: 40–55",
+    ["Max Speed is the server ceiling. Safe to use: 22-28"] = "Макс. скорость — лимит сервера. Безопасно: 22–28",
     ["Hold LShift: max Bhop Boost + Auto Strafe (capped by Max Speed)"] = "Держи LShift: макс. буст бхопа + макс. авто-стрейф (в пределах макс. скорости)",
     ["Reset Settings"] = "Сбросить настройки", ["Reset"] = "Сброс",
-    ["Safe car speed: 20-35 (higher = ban risk)"] = "Безопасная скорость авто: 20–35 (выше — риск бана)",
+    ["Safe car speed: up to ~55 (higher = ban risk)"] = "Безопасная скорость авто: до ~55 (выше — риск бана)",
     ["Aimbot Enabled"] = "Аимбот", ["Hold Key"] = "Клавиша удержания",
     ["Aimbot FOV Radius"] = "Радиус FOV аимбота", ["Smoothness"] = "Плавность",
     ["Aimbot Bone"] = "Кость аимбота", ["No Recoil"] = "Без отдачи",
@@ -473,27 +473,62 @@ end
 
 local VIM = nil
 pcall(function() VIM = game:GetService("VirtualInputManager") end)
--- real mouse click at the screen center: the gun listens to mouse input; right button is held together with left
--- (the game fires while aiming), plus the executor's own mouse functions as a second path
-local function clickShot()
+
+-- click point that is not covered by our own menu / logo (VIM clicks at the center were landing on the UI and
+-- randomly flipping toggles while the menu sat in the middle of the screen)
+local function safeClickPoint()
     local cam = Workspace.CurrentCamera
     local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
-    local cx, cy = vp.X / 2, vp.Y / 2
+    local function covered(x, y)
+        local list = { G.__RRHUB_UIROOT, G.__RRHUB_LOGO }
+        for _, obj in ipairs(list) do
+            if obj then
+                local ok, inside = pcall(function()
+                    if not obj.Visible then return false end
+                    local ap, sz = obj.AbsolutePosition, obj.AbsoluteSize
+                    return x >= ap.X and x <= ap.X + sz.X and y >= ap.Y and y <= ap.Y + sz.Y
+                end)
+                if ok and inside then return true end
+            end
+        end
+        return false
+    end
+    local px, py = vp.X / 2, vp.Y / 2
+    if not covered(px, py) then return px, py end
+    local cands = {
+        { 8, vp.Y - 8 }, { vp.X - 8, vp.Y - 8 }, { vp.X / 2, vp.Y - 8 },
+        { 8, vp.Y / 2 }, { vp.X - 8, vp.Y / 2 }, { vp.X / 2, vp.Y / 4 },
+    }
+    for _, c in ipairs(cands) do
+        if not covered(c[1], c[2]) then return c[1], c[2] end
+    end
+    return px, py
+end
+
+-- real mouse click: the gun listens to mouse input; for guns the right button is held together with left
+-- (the game fires while aiming), withAim=false is a plain LMB click (fists / punches — no aim slow)
+local function clickShot(withAim)
+    local menuOpen = false
+    pcall(function() menuOpen = LP:GetAttribute("RRMenuOpen") == true end)
+    if menuOpen then return end
+    local cx, cy = safeClickPoint()
     if VIM then
         pcall(function()
-            VIM:SendMouseButtonEvent(cx, cy, 1, true, game, 0)
+            if withAim ~= false then VIM:SendMouseButtonEvent(cx, cy, 1, true, game, 0) end
             VIM:SendMouseButtonEvent(cx, cy, 0, true, game, 0)
             VIM:SendMouseButtonEvent(cx, cy, 0, false, game, 0)
-            VIM:SendMouseButtonEvent(cx, cy, 1, false, game, 0)
+            if withAim ~= false then VIM:SendMouseButtonEvent(cx, cy, 1, false, game, 0) end
         end)
     end
     if type(mouse1click) == "function" then
         pcall(function()
-            if type(mouse2press) == "function" then pcall(mouse2press) end
+            if withAim ~= false and type(mouse2press) == "function" then pcall(mouse2press) end
             pcall(mouse1click)
-            task.delay(0.03, function()
-                pcall(function() if type(mouse2release) == "function" then pcall(mouse2release) end end)
-            end)
+            if withAim ~= false then
+                task.delay(0.03, function()
+                    pcall(function() if type(mouse2release) == "function" then pcall(mouse2release) end end)
+                end)
+            end
         end)
     end
 end
@@ -800,23 +835,34 @@ local function roleOf(p, ch)
     return table.concat(parts, " ")
 end
 
+local roleClassCache = setmetatable({}, { __mode = "k" })
 local function roleClass(p, ch)
+    local now = os.clock()
+    local cached = roleClassCache[p]
+    if cached and (now - cached[1]) < 0.3 then return cached[2] end
+    local result = nil
     local rr = nil
     pcall(function() rr = p:GetAttribute("RRRole") end)
     if type(rr) == "string" then
         local l = string.lower(rr)
-        if l:find("police", 1, true) or l:find("cop", 1, true) or l:find("officer", 1, true) then return "police" end
-        if l:find("criminal", 1, true) or l:find("crim", 1, true) then return "criminal" end
+        if l:find("police", 1, true) or l:find("cop", 1, true) or l:find("officer", 1, true) then
+            result = "police"
+        elseif l:find("criminal", 1, true) or l:find("crim", 1, true) then
+            result = "criminal"
+        end
     end
-    local r = string.lower(roleOf(p, ch))
-    r = r:gsub("scope", ""):gsub("teleport", "")
-    if r:find("police", 1, true) or r:find("cop", 1, true) or r:find("officer", 1, true) or r:find("sheriff", 1, true) or r:find("полиц", 1, true) or r:find("шериф", 1, true) then
-        return "police"
+    if result == nil then
+        result = "peaceful"
+        local r = string.lower(roleOf(p, ch))
+        r = r:gsub("scope", ""):gsub("teleport", "")
+        if r:find("police", 1, true) or r:find("cop", 1, true) or r:find("officer", 1, true) or r:find("sheriff", 1, true) or r:find("полиц", 1, true) or r:find("шериф", 1, true) then
+            result = "police"
+        elseif r:find("criminal", 1, true) or r:find("crim", 1, true) or r:find("robber", 1, true) or r:find("robbing", 1, true) or r:find("thief", 1, true) or r:find("gang", 1, true) or r:find("mafia", 1, true) or r:find("wanted", 1, true) or r:find("bandit", 1, true) or r:find("outlaw", 1, true) or r:find("преступ", 1, true) or r:find("криминал", 1, true) or r:find("бандит", 1, true) then
+            result = "criminal"
+        end
     end
-    if r:find("criminal", 1, true) or r:find("crim", 1, true) or r:find("robber", 1, true) or r:find("robbing", 1, true) or r:find("thief", 1, true) or r:find("gang", 1, true) or r:find("mafia", 1, true) or r:find("wanted", 1, true) or r:find("bandit", 1, true) or r:find("outlaw", 1, true) or r:find("преступ", 1, true) or r:find("криминал", 1, true) or r:find("бандит", 1, true) then
-        return "criminal"
-    end
-    return "peaceful"
+    roleClassCache[p] = { now, result }
+    return result
 end
 
 local ROLE_COL = {
@@ -824,6 +870,17 @@ local ROLE_COL = {
     criminal = Color3.fromRGB(240, 72, 72),
     peaceful = Color3.fromRGB(70, 220, 120),
 }
+
+-- role string for the per-frame checks (anti-aim / anti-fall): cached 0.25s instead of rebuilding it every frame
+local roleFastStr, roleFastAt = "", 0
+local function roleOfFast(p, ch)
+    local now = os.clock()
+    if roleFastStr == "" or now - roleFastAt > 0.25 then
+        roleFastAt = now
+        roleFastStr = roleOf(p, ch)
+    end
+    return roleFastStr
+end
 
 local function roleLabel(cls)
     if cls == "police" then return "Police" end
@@ -1044,6 +1101,7 @@ local internalRay = false
 
 -- vehicle targets for the aimbot (models with a VehicleSeat/Seat)
 local vehicleList = {}
+local vehiclePartsCache = setmetatable({}, { __mode = "k" })
 local function refreshVehicles()
     local list = {}
     pcall(function()
@@ -1054,12 +1112,17 @@ local function refreshVehicles()
                     local part = m.PrimaryPart
                     if not part then pcall(function() part = seat.AssemblyRootPart end) end
                     if not part then part = seat end
-                    local parts = {}
-                    for _, d in ipairs(m:GetDescendants()) do
-                        if d:IsA("BasePart") then
-                            local okc, cc = pcall(function() return d.CanCollide end)
-                            if okc and cc then parts[#parts + 1] = d end
+                    -- collidable parts are cached per model (no GetDescendants on every car every 0.7s)
+                    local parts = vehiclePartsCache[m]
+                    if not parts then
+                        parts = {}
+                        for _, d in ipairs(m:GetDescendants()) do
+                            if d:IsA("BasePart") then
+                                local okc, cc = pcall(function() return d.CanCollide end)
+                                if okc and cc then parts[#parts + 1] = d end
+                            end
                         end
+                        vehiclePartsCache[m] = parts
                     end
                     list[#list + 1] = { model = m, part = part, parts = parts }
                 end
@@ -1633,30 +1696,67 @@ end
 
 -- ====================== PROMPTS / AURA / FARM ======================
 local prompts = {}
+local promptSet = {}
 local lastPromptFire = 0
 local auraTargetPos = nil
 
-local function scanPrompts()
-    local list = {}
-    local ok = pcall(function()
+local function zeroPrompt(p)
+    if C.fastPrompt or C.instaLoot or C.fastBatch then
+        pcall(function()
+            if p and p.Parent and p.HoldDuration > 0 then p.HoldDuration = 0 end
+        end)
+    end
+end
+
+local function addPrompt(p)
+    if not promptSet[p] then
+        promptSet[p] = true
+        prompts[#prompts + 1] = p
+    end
+    zeroPrompt(p)
+end
+
+-- full Workspace scan happens only once at start; after that the list is maintained by
+-- Workspace.DescendantAdded / DescendantRemoving (no more GetDescendants() every 1.2s)
+local function scanPromptsFull()
+    local list, set = {}, {}
+    pcall(function()
         for _, d in ipairs(Workspace:GetDescendants()) do
-            if d:IsA("ProximityPrompt") then
+            if d:IsA("ProximityPrompt") and not set[d] then
+                set[d] = true
                 list[#list + 1] = d
             end
         end
     end)
-    if ok then
+    if #list > 0 then
         prompts = list
-        -- speed up every E-action on the map: holds become instant
-        if C.fastPrompt or C.instaLoot or C.fastBatch then
-            for _, p in ipairs(list) do
-                pcall(function()
-                    if p.HoldDuration > 0 then p.HoldDuration = 0 end
-                end)
-            end
+        promptSet = set
+    end
+    for _, p in ipairs(prompts) do zeroPrompt(p) end
+end
+
+-- light pass: prune dead prompts + keep HoldDuration at 0 for every known prompt
+local function scanPrompts()
+    local list, set = {}, {}
+    for _, p in ipairs(prompts) do
+        if p.Parent then
+            list[#list + 1] = p
+            set[p] = true
         end
     end
+    prompts = list
+    promptSet = set
+    for _, p in ipairs(list) do zeroPrompt(p) end
 end
+
+pcall(function()
+    Workspace.DescendantAdded:Connect(function(d)
+        if d:IsA("ProximityPrompt") then addPrompt(d) end
+    end)
+    Workspace.DescendantRemoving:Connect(function(d)
+        if promptSet[d] then promptSet[d] = nil end
+    end)
+end)
 
 local function promptPos(p)
     local par = p.Parent
@@ -1889,6 +1989,8 @@ local function unload()
     if fovLayer then pcall(function() fovLayer:Destroy() end); fovLayer = nil end
     if root then root:Destroy() end
     if logoBtn then logoBtn:Destroy() end
+    G.__RRHUB_UIROOT = nil
+    G.__RRHUB_LOGO = nil
 end
 
 local function rebuildUI()
@@ -1925,6 +2027,7 @@ local function buildUI()
         ClipsDescendants = true,
     }, PARENT)
     corner(root, 14)
+    G.__RRHUB_UIROOT = root
     N("UIStroke", { Color = COL.stroke, Thickness = 1, Transparency = 0.3 }, root)
     N("UIGradient", { Rotation = 30, Color = ColorSequence.new(COL.bg2, COL.bg) }, root)
     uiScale = N("UIScale", { Scale = C.scale }, root)
@@ -2568,18 +2671,18 @@ local function buildUI()
     wToggle(sc, "noclip", "Noclip Legit")
     local fNcCar = wToggle(sc, "noclipCar", "Noclip Car")
     openGroup(fNcCar, "noclipCar")
-    wSlider(sc, "carSpeed", "Car Speed", 8, 60, 2, "%d")
+    wSlider(sc, "carSpeed", "Car Speed", 8, 90, 2, "%d")
     wKeybind(sc, "noclipBoostKey", "Boost Key")
     wSlider(sc, "boostMult", "Boost Mult", 1.0, 2.0, 0.1, "%.1f")
     wToggle(sc, "carMouseLock", "Lock Mouse in Car", nil, true)
-    wNote(sc, "Safe car speed: 20-35 (higher = ban risk)")
+    wNote(sc, "Safe car speed: up to ~55 (higher = ban risk)")
     closeGroup()
     section(sc, "MOVEMENT")
     local fWs = wToggle(sc, "wsEnable", "Walk Speed")
     openGroup(fWs, "wsEnable")
     wSlider(sc, "walkspeed", "Speed", 8, 60, 1, "%d")
     wSlider(sc, "maxSpeed", "Max Speed", 16, 120, 1, "%d")
-    wNote(sc, "Server max speed, best to use: 40-55")
+    wNote(sc, "Max Speed is the server ceiling. Safe to use: 22-28")
     closeGroup()
     local fBhop = wToggle(sc, "bhop", "Bhop")
     openGroup(fBhop, "bhop")
@@ -2658,6 +2761,7 @@ local function buildUI()
         Text = "",
         AutoButtonColor = false,
     }, PARENT)
+    G.__RRHUB_LOGO = logoBtn
     corner(logoBtn, 12)
     N("UIGradient", { Rotation = 25, Color = ColorSequence.new(COL.side, COL.side2) }, logoBtn)
     N("UIStroke", { Color = COL.stroke, Thickness = 1, Transparency = 0.35 }, logoBtn)
@@ -2794,10 +2898,11 @@ RunService.RenderStepped:Connect(function()
         local auto = rage or C.autoShoot == true
         local bone = rage and "Head" or (OPTS.bones[math.floor(tonumber(C.targetBone) or 1)] or "Head")
         local t, pos
-        if auto then
-            -- Auto Shoot v2 / Rage: no FOV circle — closest to crosshair on screen, else closest in range (sides/behind too)
+        if rage then
+            -- Rage Silent: hard mode — no FOV circle, closest to crosshair, else closest in range (sides/behind too)
             t, pos = findAutoTarget(bone)
         else
+            -- Silent / Auto Shoot: only what you actually see — on screen and inside the FOV circle (when Use FOV Limit is on)
             local useFov = C.silentFovLimit == true
             t, pos = findTarget(bone, tonumber(C.silentFov) or 140, useFov)
         end
@@ -2825,7 +2930,12 @@ RunService.RenderStepped:Connect(function()
             if (not hadSilentTarget) or (now - lastShot > interval) then
                 lastShot = now
                 lastShotInput = now
-                pcall(clickShot)
+                local wpnS = nil
+                pcall(function()
+                    local chW = LP.Character
+                    if chW then wpnS = chW:GetAttribute("Weapon") end
+                end)
+                pcall(clickShot, wpnS ~= "Fists")
                 pcall(forceShot)
             end
         end
@@ -3223,11 +3333,11 @@ RunService.Heartbeat:Connect(function(dt)
             right = Vector3.new(right.X, 0, right.Z)
             if right.Magnitude < 0.01 then right = Vector3.new(1, 0, 0) else right = right.Unit end
             local boost = 1
-            if keyDown(tostring(C.noclipBoostKey)) then boost = math.clamp(tonumber(C.boostMult) or 1.5, 1, 2.0) end
+            if keyDown(tostring(C.noclipBoostKey)) then boost = math.clamp(tonumber(C.boostMult) or 1.3, 1, 2.0) end
             local w = (UserInputService:IsKeyDown(Enum.KeyCode.W) and 1 or 0) - (UserInputService:IsKeyDown(Enum.KeyCode.S) and 1 or 0)
             local d = (UserInputService:IsKeyDown(Enum.KeyCode.D) and 1 or 0) - (UserInputService:IsKeyDown(Enum.KeyCode.A) and 1 or 0)
             local up = (UserInputService:IsKeyDown(Enum.KeyCode.Space) and 1 or 0) - (UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) and 1 or 0)
-            local spd = math.min(math.clamp(tonumber(C.carSpeed) or 24, 8, 60) * boost, 60)
+            local spd = math.min(math.clamp(tonumber(C.carSpeed) or 40, 8, 90) * boost, 90)
             local v = (fwd * w + right * d) * spd + Vector3.new(0, up * spd * 0.6, 0)
             if v.Magnitude > 0.05 then
                 rp.CFrame = rp.CFrame + v * dt
@@ -3316,18 +3426,22 @@ RunService.Heartbeat:Connect(function(dt)
         end
     end
 
-    -- walk speed (Walk Speed toggle + Speed slider): applied every frame (only writes when it differs)
-    -- capped by Max Speed (the server-allowed ceiling)
-    if C.wsEnable then
+    -- Walk Speed toggle + Speed slider; No Slow on Aim keeps base speed when the game tries to slow you
+    -- (aiming, punching, etc.); everything is capped by Max Speed (the server-allowed ceiling)
+    do
         local chS, _, humS = getChar()
         if chS and humS then
-            local cap = math.clamp(tonumber(C.maxSpeed) or 60, 8, 200)
-            local ws = math.clamp(tonumber(C.walkspeed) or 16, 8, cap)
-            pcall(function()
+            local cap = math.clamp(tonumber(C.maxSpeed) or 26, 8, 200)
+            if C.wsEnable then
+                local ws = math.clamp(tonumber(C.walkspeed) or 16, 8, cap)
                 if math.abs(humS.WalkSpeed - ws) > 0.05 then
-                    humS.WalkSpeed = ws
+                    pcall(function() humS.WalkSpeed = ws end)
                 end
-            end)
+            elseif C.noAimSlow then
+                if humS.WalkSpeed < 15.95 then
+                    pcall(function() humS.WalkSpeed = 16 end)
+                end
+            end
         end
     end
 
@@ -3364,7 +3478,7 @@ RunService.Heartbeat:Connect(function(dt)
                 if now - lastForceShot > iv then
                     lastForceShot = now
                     lastShotInput = now
-                    clickShot()
+                    clickShot(false)
                     forceShot()
                 end
             elseif hasGun and (C.fireRateBoost or equipWind) then
@@ -3374,7 +3488,7 @@ RunService.Heartbeat:Connect(function(dt)
                 if now - lastForceShot > iv then
                     lastForceShot = now
                     lastShotInput = now
-                    clickShot()
+                    clickShot(true)
                     forceShot()
                 end
             end
@@ -3389,7 +3503,7 @@ RunService.Heartbeat:Connect(function(dt)
         if chAF and humAF and humAF.Health > 0 then
             local seatedAF = false
             pcall(function() seatedAF = humAF.SeatPart ~= nil end)
-            local rtAF = string.lower(roleOf(LP, chAF))
+            local rtAF = string.lower(roleOfFast(LP, chAF))
             local cuffed = rtAF:find("arrest", 1, true) or rtAF:find("cuff", 1, true) or rtAF:find("jail", 1, true) or rtAF:find("restrain", 1, true) or rtAF:find("задерж", 1, true) or rtAF:find("арест", 1, true) or rtAF:find("наручн", 1, true)
             if not seatedAF and not cuffed then
                 local layout = nil
@@ -3513,12 +3627,14 @@ RunService.Heartbeat:Connect(function(dt)
                         end
                         if hA.PlatformStand or hA.Sit or hA.Health <= 0 then aaUnsafe = true end
                     end
-                    local rt = string.lower(roleOf(LP, chA))
+                    local rt = string.lower(roleOfFast(LP, chA))
                     if rt:find("arrest", 1, true) or rt:find("cuff", 1, true) or rt:find("jail", 1, true) or rt:find("restrain", 1, true) or rt:find("задерж", 1, true) or rt:find("арест", 1, true) or rt:find("наручн", 1, true) then
                         aaUnsafe = true
                     end
                     if LP:GetAttribute("RRMenuOpen") == true then aaHold = true end
                 end)
+                -- "Show My Spin" off = no spin at all (otherwise the backpack kept spinning while the body didn't)
+                if C.aaShowSpin == false then aaHold = true end
                 if hrpA then
                     if UserInputService:IsKeyDown(Enum.KeyCode.E) or (os.clock() - lastEUse < 0.8) then aaHold = true end
                     if not aaHold then
@@ -3668,7 +3784,7 @@ pcall(applyWorld)
 pcall(applyOptimizer)
 refreshNpcs()
 refreshVehicles()
-scanPrompts()
+scanPromptsFull()
 
 local queued = false
 if AUTO.autoQueue then
