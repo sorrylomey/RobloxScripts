@@ -103,7 +103,8 @@ local DEFAULTS = {
     noclip = false, noclipMode = 1, glide = 12, vSpeed = 8, hover = false,
     autoOpenDoors = true, serverGuard = true, noclipKey = "N",
     -- visuals
-    esp = false, espBoxes = true, espNames = true, espHealth = true, espWeapon = true, espDist = true,
+    esp = false, espBoxes = true, espBoxFill = true, espPolice = true, espCriminal = true, espPeaceful = true,
+    espNames = true, espHealth = true, espWeapon = true, espDist = true,
     espTracers = false, espTeam = true, espMax = 1000,
     lootEsp = false, top5 = false, includeCargo = true, lootEspMin = 0,
     -- world
@@ -215,6 +216,10 @@ local RU = {
     ["Collapse to Logo"] = "Свернуть в логотип", ["Collapse"] = "Свернуть",
     ["Unload Script"] = "Выгрузить скрипт", ["Unload"] = "Выгрузить",
     ["Status"] = "Статус", ["Idle"] = "Ожидание", ["Ready"] = "Готов", ["Active"] = "Активно",
+    ["ESP"] = "ESP", ["Police ESP"] = "ESP полиции", ["Criminal ESP"] = "ESP преступников",
+    ["Peaceful ESP"] = "ESP мирных", ["Box"] = "Рамка", ["Box fill"] = "Заливка рамки",
+    ["Welcome back"] = "С возвращением", ["Copied"] = "Скопировано",
+    ["Aim"] = "Прицел", ["Rage"] = "Рейдж", ["Visuals"] = "Визуал", ["Settings"] = "Настройки",
     ["Head"] = "Голова", ["UpperTorso"] = "Верх тела", ["HumanoidRootPart"] = "Корень",
     ["Loot & Sell (Smart)"] = "Лут и продажа (умная)", ["Loot Only"] = "Только лут",
     ["Sell Only"] = "Только продажа", ["Smart Pathfind (Legit)"] = "Умный путь (легальный)",
@@ -352,6 +357,12 @@ local function newEsp()
     e.tracer.Thickness = 1
     e.tracer.Transparency = 0.4
     e.tracer.Visible = false
+    e.fill = Drawing.new("Square")
+    e.fill.Color = Color3.fromRGB(18, 14, 28)
+    e.fill.Thickness = 0
+    e.fill.Filled = true
+    e.fill.Transparency = 0.5
+    e.fill.Visible = false
     return e
 end
 
@@ -363,6 +374,7 @@ local function hideEsp(e)
     e.info.Visible = false
     e.dist.Visible = false
     e.tracer.Visible = false
+    e.fill.Visible = false
 end
 
 local toolItems = {}
@@ -387,6 +399,17 @@ local function roleOf(p, ch)
     end)
     if ok and type(r) == "string" then return r end
     return ""
+end
+
+local function roleClass(p, ch)
+    local r = string.lower(roleOf(p, ch))
+    if string.find(r, "police", 1, true) or string.find(r, "cop", 1, true) or string.find(r, "officer", 1, true) or string.find(r, "шериф", 1, true) then
+        return "police"
+    end
+    if string.find(r, "criminal", 1, true) or string.find(r, "rob", 1, true) or string.find(r, "thief", 1, true) or string.find(r, "gang", 1, true) or string.find(r, "mafia", 1, true) then
+        return "criminal"
+    end
+    return "peaceful"
 end
 
 local function updateESP()
@@ -418,6 +441,12 @@ local function updateESP()
                 if hum and hrp and hum.Health > 0 then
                     local skip = false
                     if C.espTeam and LP.Team and p.Team and p.Team == LP.Team then skip = true end
+                    if not skip then
+                        local cls = roleClass(p, ch)
+                        if (cls == "police" and not C.espPolice) or (cls == "criminal" and not C.espCriminal) or (cls == "peaceful" and not C.espPeaceful) then
+                            skip = true
+                        end
+                    end
                     local dist = (hrp.Position - cam.CFrame.Position).Magnitude
                     if not skip and dist <= (tonumber(C.espMax) or 1000) then
                         local head = ch:FindFirstChild("Head", true) or hrp
@@ -433,6 +462,10 @@ local function updateESP()
                             used = used + 1
                             local e = espPool[used]
                             if not e then e = newEsp(); espPool[used] = e end
+
+                            e.fill.Visible = C.espBoxes == true and C.espBoxFill == true
+                            e.fill.Position = Vector2.new(bx, y1)
+                            e.fill.Size = Vector2.new(w, h)
 
                             e.box.Visible = C.espBoxes == true
                             e.box.Position = Vector2.new(bx, y1)
@@ -807,17 +840,18 @@ end
 
 -- ====================== UI ======================
 local COL = {
-    bg = Color3.fromRGB(13, 16, 22),
-    bar = Color3.fromRGB(10, 12, 17),
-    card = Color3.fromRGB(20, 25, 34),
-    stroke = Color3.fromRGB(34, 42, 56),
-    text = Color3.fromRGB(214, 221, 231),
-    muted = Color3.fromRGB(120, 131, 148),
-    blue = Color3.fromRGB(52, 120, 246),
-    chip = Color3.fromRGB(16, 20, 28),
-    off = Color3.fromRGB(58, 66, 80),
-    green = Color3.fromRGB(74, 222, 128),
+    bg = Color3.fromRGB(12, 10, 18),
+    bar = Color3.fromRGB(15, 12, 22),
+    card = Color3.fromRGB(23, 19, 31),
+    stroke = Color3.fromRGB(36, 30, 52),
+    text = Color3.fromRGB(240, 236, 248),
+    muted = Color3.fromRGB(139, 133, 156),
+    blue = Color3.fromRGB(139, 92, 246),
+    chip = Color3.fromRGB(15, 12, 24),
+    off = Color3.fromRGB(42, 37, 54),
+    green = Color3.fromRGB(61, 220, 132),
     red = Color3.fromRGB(239, 90, 90),
+    grid = Color3.fromRGB(20, 16, 30),
 }
 local WHITE = Color3.fromRGB(255, 255, 255)
 
@@ -832,8 +866,8 @@ local function corner(o, r)
     return N("UICorner", { CornerRadius = UDim.new(0, r) }, o)
 end
 
-local W, H = 560, 420
-local curTab = "combat"
+local W, H = 600, 380
+local curTab = "visuals"
 
 local root, logoBtn, uiScale, hdrBindText, pagesRef, navRef
 local buildConns = {}
@@ -898,39 +932,77 @@ local function buildUI()
         BorderSizePixel = 0,
         ClipsDescendants = true,
     }, PARENT)
-    corner(root, 8)
-    N("UIStroke", { Color = COL.stroke, Thickness = 1, Transparency = 0.15 }, root)
+    corner(root, 12)
+    N("UIStroke", { Color = COL.stroke, Thickness = 1, Transparency = 0.2 }, root)
     uiScale = N("UIScale", { Scale = C.scale }, root)
 
     pagesRef = {}
     navRef = {}
 
-    -- ---------- title bar ----------
-    local bar = N("Frame", { Size = UDim2.new(1, 0, 0, 34), BackgroundColor3 = COL.bar, BorderSizePixel = 0, Active = true }, root)
-    N("Frame", { Size = UDim2.new(1, 0, 0, 1), Position = UDim2.new(0, 0, 1, -1), BackgroundColor3 = COL.stroke, BorderSizePixel = 0, BackgroundTransparency = 0.3 }, bar)
-    local logo = N("Frame", { Position = UDim2.fromOffset(8, 4), Size = UDim2.fromOffset(26, 26), BackgroundColor3 = COL.blue, BorderSizePixel = 0 }, bar)
-    corner(logo, 6)
-    N("TextLabel", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 9, Text = "RR", TextColor3 = WHITE }, logo)
-    N("TextLabel", {
-        Position = UDim2.fromOffset(42, 0), Size = UDim2.fromOffset(220, 34), BackgroundTransparency = 1,
-        Font = Enum.Font.GothamBold, TextSize = 13, Text = "Rob Rush Hub", TextColor3 = WHITE,
-        TextXAlignment = Enum.TextXAlignment.Left,
-    }, bar)
-
-    local bindChip = N("Frame", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -66, 0, 8), Size = UDim2.fromOffset(46, 18), BackgroundColor3 = COL.chip, BorderSizePixel = 0 }, bar)
-    corner(bindChip, 4)
-    N("UIStroke", { Color = COL.stroke, Thickness = 1, Transparency = 0.3 }, bindChip)
-    hdrBindText = N("TextLabel", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Font = Enum.Font.Gotham, TextSize = 10, Text = shortKey(C.menuKey), TextColor3 = COL.muted }, bindChip)
-
-    local minBtn = N("TextButton", { Position = UDim2.new(1, -62, 0, 5), Size = UDim2.fromOffset(24, 24), BackgroundTransparency = 1, Text = "−", Font = Enum.Font.GothamBold, TextSize = 16, TextColor3 = COL.muted, AutoButtonColor = false }, bar)
-    minBtn.MouseButton1Click:Connect(function() setCollapsed(true) end)
-    local closeBtn = N("TextButton", { Position = UDim2.new(1, -32, 0, 5), Size = UDim2.fromOffset(24, 24), BackgroundTransparency = 1, Text = "×", Font = Enum.Font.GothamBold, TextSize = 17, TextColor3 = COL.red, AutoButtonColor = false }, bar)
-    closeBtn.MouseButton1Click:Connect(function() unload() end)
-
-    -- drag window
+    -- subtle background grid
     do
-        local dragging, off, moved = false, Vector2.new(), false
-        bar.InputBegan:Connect(function(input)
+        local g = N("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 }, root)
+        for xi = 28, W - 1, 28 do
+            N("Frame", { Position = UDim2.fromOffset(xi, 0), Size = UDim2.new(0, 1, 1, 0), BackgroundColor3 = COL.grid, BorderSizePixel = 0 }, g)
+        end
+        for yi = 28, H - 1, 28 do
+            N("Frame", { Position = UDim2.fromOffset(0, yi), Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = COL.grid, BorderSizePixel = 0 }, g)
+        end
+    end
+    root.BackgroundTransparency = 0.04
+
+    -- avatar + name (top-left)
+    local head = N("Frame", { Position = UDim2.fromOffset(14, 13), Size = UDim2.fromOffset(40, 40), BackgroundColor3 = COL.card, BorderSizePixel = 0 }, root)
+    corner(head, 10)
+    local headImg = N("ImageLabel", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ScaleType = Enum.ScaleType.Crop, Image = "" }, head)
+    corner(headImg, 10)
+    pcall(function()
+        local thumb = Players:GetUserThumbnailAsync(LP.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size48x48)
+        if thumb then headImg.Image = thumb end
+    end)
+    local statusDot = N("Frame", { Position = UDim2.fromOffset(33, 44), Size = UDim2.fromOffset(10, 10), BackgroundColor3 = COL.green, BorderSizePixel = 0 }, head)
+    corner(statusDot, 5)
+    N("TextLabel", {
+        Position = UDim2.fromOffset(64, 16), Size = UDim2.fromOffset(96, 12), BackgroundTransparency = 1,
+        Font = Enum.Font.Gotham, TextSize = 10, Text = T("Welcome back"), TextColor3 = COL.muted,
+        TextXAlignment = Enum.TextXAlignment.Left,
+    }, root)
+    N("TextLabel", {
+        Position = UDim2.fromOffset(64, 29), Size = UDim2.fromOffset(92, 18), BackgroundTransparency = 1,
+        Font = Enum.Font.GothamBold, TextSize = 13, Text = LP.DisplayName, TextColor3 = COL.text,
+        TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+    }, root)
+
+    -- telegram pill (top-right)
+    local tg = N("TextButton", {
+        AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -14, 0, 14),
+        Size = UDim2.fromOffset(98, 28), BackgroundColor3 = COL.card, BorderSizePixel = 0,
+        Text = "", AutoButtonColor = false,
+    }, root)
+    corner(tg, 14)
+    N("UIStroke", { Color = COL.stroke, Thickness = 1, Transparency = 0.2 }, tg)
+    local tgDot = N("Frame", { Position = UDim2.fromOffset(12, 11), Size = UDim2.fromOffset(6, 6), BackgroundColor3 = COL.blue, BorderSizePixel = 0 }, tg)
+    corner(tgDot, 3)
+    local tgLabel = N("TextLabel", {
+        Position = UDim2.fromOffset(24, 0), Size = UDim2.new(1, -26, 1, 0), BackgroundTransparency = 1,
+        Font = Enum.Font.GothamSemibold, TextSize = 12, Text = "Telegram", TextColor3 = COL.text,
+        TextXAlignment = Enum.TextXAlignment.Left,
+    }, tg)
+    tg.MouseButton1Click:Connect(function()
+        pcall(function()
+            if type(setclipboard) == "function" then setclipboard("t.me/wzeqq") end
+        end)
+        tgLabel.Text = T("Copied")
+        task.delay(1.2, function()
+            pcall(function() tgLabel.Text = "Telegram" end)
+        end)
+    end)
+
+    -- drag handle over the avatar block
+    do
+        local draghandle = N("Frame", { Position = UDim2.fromOffset(0, 0), Size = UDim2.fromOffset(158, 66), BackgroundTransparency = 1, Active = true }, root)
+        local dragging, off = false, Vector2.new()
+        draghandle.InputBegan:Connect(function(input)
             if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
                 dragging = true
                 off = Vector2.new(input.Position.X, input.Position.Y) - Vector2.new(root.AbsolutePosition.X, root.AbsolutePosition.Y)
@@ -950,41 +1022,48 @@ local function buildUI()
     end
 
     -- ---------- sidebar ----------
-    local side = N("Frame", { Position = UDim2.fromOffset(0, 34), Size = UDim2.new(0, 126, 1, -54), BackgroundTransparency = 1 }, root)
+    local side = N("Frame", { Position = UDim2.fromOffset(0, 66), Size = UDim2.new(0, 158, 1, -86), BackgroundTransparency = 1 }, root)
     N("TextLabel", {
-        Position = UDim2.new(0, 10, 1, -20), Size = UDim2.fromOffset(120, 14), BackgroundTransparency = 1,
+        Position = UDim2.new(0, 16, 1, -18), Size = UDim2.fromOffset(130, 12), BackgroundTransparency = 1,
         Font = Enum.Font.Gotham, TextSize = 10, Text = "v2.0 | Compact", TextColor3 = COL.muted,
         TextXAlignment = Enum.TextXAlignment.Left,
     }, side)
 
     local TABS = {
-        { id = "combat", name = "Combat" },
-        { id = "loot", name = "Loot & Farm" },
-        { id = "movement", name = "Movement" },
         { id = "visuals", name = "Visuals" },
+        { id = "aim", name = "Aim" },
+        { id = "rage", name = "Rage" },
         { id = "settings", name = "Settings" },
     }
+    local TAB_TITLES = {}
     for i, tb in ipairs(TABS) do
+        TAB_TITLES[tb.id] = tb.name
         local item = N("TextButton", {
-            Position = UDim2.fromOffset(0, 6 + (i - 1) * 32),
-            Size = UDim2.fromOffset(126, 30),
-            BackgroundColor3 = WHITE,
+            Position = UDim2.fromOffset(8, (i - 1) * 38),
+            Size = UDim2.fromOffset(142, 32),
+            BackgroundColor3 = COL.card,
             BackgroundTransparency = 1,
             Text = "",
             AutoButtonColor = false,
         }, side)
-        local tbar = N("Frame", { Position = UDim2.fromOffset(2, 8), Size = UDim2.fromOffset(3, 14), BackgroundColor3 = COL.blue, BorderSizePixel = 0, Visible = false }, item)
+        corner(item, 8)
+        local tbar = N("Frame", { Position = UDim2.fromOffset(-8, 8), Size = UDim2.fromOffset(3, 16), BackgroundColor3 = COL.blue, BorderSizePixel = 0, Visible = false }, item)
         corner(tbar, 2)
         local lbl = N("TextLabel", {
-            Position = UDim2.fromOffset(13, 0), Size = UDim2.new(1, -16, 1, 0), BackgroundTransparency = 1,
-            Font = Enum.Font.Gotham, TextSize = 12, Text = T(tb.name), TextColor3 = COL.muted,
+            Position = UDim2.fromOffset(14, 0), Size = UDim2.new(1, -18, 1, 0), BackgroundTransparency = 1,
+            Font = Enum.Font.Gotham, TextSize = 13, Text = T(tb.name), TextColor3 = COL.muted,
             TextXAlignment = Enum.TextXAlignment.Left,
         }, item)
         navRef[tb.id] = { item = item, bar = tbar, label = lbl }
     end
 
     -- ---------- content ----------
-    local content = N("Frame", { Position = UDim2.fromOffset(132, 40), Size = UDim2.new(1, -142, 1, -50), BackgroundTransparency = 1 }, root)
+    local pageTitle = N("TextLabel", {
+        Position = UDim2.fromOffset(172, 17), Size = UDim2.fromOffset(240, 24), BackgroundTransparency = 1,
+        Font = Enum.Font.GothamBold, TextSize = 17, Text = "", TextColor3 = COL.text,
+        TextXAlignment = Enum.TextXAlignment.Left,
+    }, root)
+    local content = N("Frame", { Position = UDim2.fromOffset(170, 52), Size = UDim2.new(1, -184, 1, -64), BackgroundTransparency = 1 }, root)
 
     local orders = {}
     local function order(sc)
