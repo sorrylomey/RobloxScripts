@@ -130,7 +130,7 @@ local DEFAULTS = {
     noclipBoostKey = "LeftShift", boostMult = 2.5,
     noclipCar = false, noclipCarKey = "None", carSpeed = 48, carMouseLock = true,
     antiFall = true, stopCar = true,
-    bhop = false, bhopBoost = 1.15, walkspeed = 16,
+    bhop = false, bhopBoost = 1.15, autoStrafe = false, autoStrafePower = 12, walkspeed = 16,
     -- visuals
     esp = false, espBoxes = true, espBoxFill = true, colorRole = true, espHealth = true, espDist = true,
     espNames = true, espThickness = 1.6, espTextSize = 13, espFillAlpha = 0.88,
@@ -271,6 +271,7 @@ local RU = {
     ["Target Vehicles"] = "Целиться в машины", ["Aim Prediction"] = "Предикт аима",
     ["Bullet Speed"] = "Скорость пули", ["Lock Mouse in Car"] = "Курсор в машине (лок)",
     ["Bhop"] = "Бхоп (авто-прыжок)", ["Bhop Boost"] = "Буст бхопа", ["Walk Speed"] = "Скорость бега",
+    ["Auto Strafe"] = "Авто-стрейф", ["Auto Strafe Power"] = "Сила авто-стрейфа",
     ["Aimbot Enabled"] = "Аимбот", ["Hold Key"] = "Клавиша удержания",
     ["Aimbot FOV Radius"] = "Радиус FOV аимбота", ["Smoothness"] = "Плавность",
     ["Aimbot Bone"] = "Кость аимбота", ["No Recoil"] = "Без отдачи",
@@ -906,7 +907,7 @@ local function updateESP()
 
                             e.stats.Visible = C.espDist == true
                             e.stats.Size = math.max(ts - 2, 8)
-                            e.stats.Text = string.format("dist: %d studs", math.floor(dist))
+                            e.stats.Text = string.format("dist: %d", math.floor(dist))
                             e.stats.Position = Vector2.new(cxm, y2 + 6)
 
                             -- weapon under the player: plain weapon id (e.g. kl545_m1) in a neutral outline box
@@ -1648,7 +1649,7 @@ end
 -- ====================== UI ======================
 local WHITE = Color3.fromRGB(255, 255, 255)
 local COL = {
-    bg = Color3.fromRGB(30, 30, 84), bar = Color3.fromRGB(19, 21, 58),
+    bg = Color3.fromRGB(30, 30, 84), bg2 = Color3.fromRGB(19, 21, 58), bar = Color3.fromRGB(19, 21, 58),
     side = Color3.fromRGB(100, 74, 220), side2 = Color3.fromRGB(56, 98, 230),
     card = Color3.fromRGB(46, 46, 116), stroke = Color3.fromRGB(86, 86, 170),
     chip = Color3.fromRGB(36, 36, 96), off = Color3.fromRGB(74, 76, 140),
@@ -1672,6 +1673,7 @@ local THEMES = {
 local function applyTheme()
     local th = THEMES[math.clamp(math.floor(tonumber(C.theme) or 1), 1, #THEMES)]
     COL.bg = th.bg
+    COL.bg2 = th.bg2
     COL.bar = th.bg2
     COL.side = th.side
     COL.side2 = th.side2
@@ -2384,7 +2386,9 @@ local function buildUI()
     section(sc, "MOVEMENT")
     wSlider(sc, "walkspeed", "Walk Speed", 8, 60, 1, "%d")
     wToggle(sc, "bhop", "Bhop")
-    wSlider(sc, "bhopBoost", "Bhop Boost", 1.0, 1.6, 0.05, "%.2f")
+    wSlider(sc, "bhopBoost", "Bhop Boost", 1.0, 2.0, 0.05, "%.2f")
+    wToggle(sc, "autoStrafe", "Auto Strafe")
+    wSlider(sc, "autoStrafePower", "Auto Strafe Power", 4, 24, 1, "%d")
     section(sc, "QUICK VERTICAL MOVE")
     wButton(sc, "Surface Up to Floor [H]", "Surface Up", actionSurfaceUp)
     wButton(sc, "Dive Down (-10 studs)", "Dive Down", actionDiveDown)
@@ -3189,21 +3193,63 @@ RunService.Heartbeat:Connect(function(dt)
         end
     end
 
-    -- bhop: auto-jump on landing + small legit air speed boost (never above WalkSpeed * Bhop Boost)
+    -- bhop + auto strafe: auto-jump on every landing, air velocity glides toward the look/strafe direction,
+    -- momentum is kept (speed never drops below WalkSpeed * Bhop Boost while airborne)
     if C.bhop then
         local chB, hrpB, humB = getChar()
-        if chB and hrpB and humB and not noclipActive then
+        if chB and hrpB and humB and not noclipActive and humB.Health > 0 then
             pcall(function()
-                if humB.FloorMaterial ~= Enum.Material.Air then
-                    humB.Jump = true
-                else
+                local stB = humB:GetState()
+                local badSt = stB == Enum.HumanoidStateType.Dead or stB == Enum.HumanoidStateType.Physics or stB == Enum.HumanoidStateType.PlatformStanding or stB == Enum.HumanoidStateType.Seated
+                local seatedB = false
+                pcall(function() seatedB = humB.SeatPart ~= nil end)
+                if not badSt and not seatedB then
+                    local boost = math.clamp(tonumber(C.bhopBoost) or 1.15, 1, 2.0)
+                    local baseSpd = (tonumber(humB.WalkSpeed) or 16) * boost
                     local mv = humB.MoveDirection
-                    if mv.Magnitude > 0.1 then
-                        local spd = (tonumber(humB.WalkSpeed) or 16) * math.clamp(tonumber(C.bhopBoost) or 1.15, 1, 1.6)
-                        local want = Vector3.new(mv.X * spd, 0, mv.Z * spd)
-                        local vel = hrpB.AssemblyLinearVelocity
-                        local cur = Vector3.new(vel.X, 0, vel.Z)
-                        local newH = cur:Lerp(want, 0.35)
+                    local moving = mv.Magnitude > 0.05
+                    local kdW = UserInputService:IsKeyDown(Enum.KeyCode.W)
+                    local kdS = UserInputService:IsKeyDown(Enum.KeyCode.S)
+                    local kdMove = moving or kdW or kdS or UserInputService:IsKeyDown(Enum.KeyCode.A) or UserInputService:IsKeyDown(Enum.KeyCode.D)
+                    local holdSpace = UserInputService:IsKeyDown(Enum.KeyCode.Space)
+                    local vel = hrpB.AssemblyLinearVelocity
+                    local curH = Vector3.new(vel.X, 0, vel.Z)
+                    local camB = Workspace.CurrentCamera
+                    local lookFlat = nil
+                    if camB then
+                        local lv = camB.CFrame.LookVector
+                        local lf = Vector3.new(lv.X, 0, lv.Z)
+                        if lf.Magnitude > 0.01 then lookFlat = lf.Unit end
+                    end
+                    if humB.FloorMaterial ~= Enum.Material.Air then
+                        -- on the ground: jump as soon as we touch it (while moving or holding Space)
+                        if kdMove or holdSpace then
+                            humB.Jump = true
+                            if moving then
+                                local dir = mv.Unit
+                                if C.autoStrafe and lookFlat and kdW and not kdS then dir = lookFlat end
+                                local spd = math.max(baseSpd, curH.Magnitude)
+                                local want = dir * spd
+                                hrpB.AssemblyLinearVelocity = Vector3.new(want.X, vel.Y, want.Z)
+                            end
+                        end
+                    elseif moving then
+                        -- in the air: auto strafe toward where you look (W) / your strafe input, keeping momentum
+                        local dir = mv.Unit
+                        if C.autoStrafe then
+                            if lookFlat and kdS then
+                                dir = -lookFlat
+                            elseif lookFlat and kdW then
+                                dir = lookFlat
+                            end
+                        end
+                        local spd = math.max(baseSpd, curH.Magnitude)
+                        local want = dir * spd
+                        local alpha = 0.35
+                        if C.autoStrafe then
+                            alpha = math.clamp((tonumber(C.autoStrafePower) or 12) * dt, 0.02, 1)
+                        end
+                        local newH = curH:Lerp(want, alpha)
                         hrpB.AssemblyLinearVelocity = Vector3.new(newH.X, vel.Y, newH.Z)
                     end
                 end
