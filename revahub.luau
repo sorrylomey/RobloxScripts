@@ -127,8 +127,8 @@ local DEFAULTS = {
     auraRadius = 10,
     -- movement
     noclip = false, noclipKey = "None",
-    noclipBoostKey = "LeftShift", boostMult = 2.5,
-    noclipCar = false, noclipCarKey = "None", carSpeed = 48, carMouseLock = true,
+    noclipBoostKey = "LeftShift", boostMult = 1.5,
+    noclipCar = false, noclipCarKey = "None", carSpeed = 24, carMouseLock = true,
     antiFall = true, stopCar = true,
     bhop = false, bhopBoost = 1.15, autoStrafe = false, autoStrafePower = 12, wsEnable = false, walkspeed = 16, maxSpeed = 60,
     -- visuals
@@ -168,6 +168,44 @@ if C.noclipCarKey == "B" then C.noclipCarKey = "None" end
 -- bone list is Head / Neck / Chest only now: old configs with the 4th option (HumanoidRootPart) fall back to Head
 if (tonumber(C.targetBone) or 1) > 3 or (tonumber(C.targetBone) or 1) < 1 then C.targetBone = 1 end
 if (tonumber(C.aimBone) or 1) > 3 or (tonumber(C.aimBone) or 1) < 1 then C.aimBone = 1 end
+
+-- Instant Reload: the reload lasts ~2.4s while the character attribute "RRReloading" is true.
+-- While reloading, task.wait / task.delay / wait calls from the game are shortened to ~0.03s,
+-- so the reload routine finishes right away (ammo transfer included).
+do
+    local function fastArg(t)
+        if C.instantReload == true and type(t) == "number" and t > 0.2 then
+            local ch = LP.Character
+            if ch then
+                local rel = false
+                pcall(function() rel = ch:GetAttribute("RRReloading") == true end)
+                if rel then return 0.03 end
+            end
+        end
+        return t
+    end
+    pcall(function()
+        local origWait = task.wait
+        task.wait = function(t)
+            return origWait(fastArg(t))
+        end
+    end)
+    pcall(function()
+        local origDelay = task.delay
+        task.delay = function(t, f, ...)
+            return origDelay(fastArg(t), f, ...)
+        end
+    end)
+    pcall(function()
+        local env = type(getfenv) == "function" and getfenv() or _G
+        local origW = env.wait
+        if type(origW) == "function" then
+            env.wait = function(t)
+                return origW(fastArg(t))
+            end
+        end
+    end)
+end
 
 local lastSave = 0
 local function save(force)
@@ -274,8 +312,9 @@ local RU = {
     ["Auto Strafe"] = "Авто-стрейф", ["Auto Strafe Power"] = "Сила авто-стрейфа",
     ["Max Speed"] = "Макс. скорость", ["Max Speed (server cap)"] = "Макс. скорость сервера",
     ["Server max speed, best to use: 40-55"] = "Макс. скорость сервера, лучше юзать: 40–55",
-    ["Hold LShift to boost up to Max Speed"] = "Держи LShift — буст до макс. скорости",
+    ["Hold LShift: max Bhop Boost + Auto Strafe (capped by Max Speed)"] = "Держи LShift: макс. буст бхопа + макс. авто-стрейф (в пределах макс. скорости)",
     ["Reset Settings"] = "Сбросить настройки", ["Reset"] = "Сброс",
+    ["Safe car speed: 20-35 (higher = ban risk)"] = "Безопасная скорость авто: 20–35 (выше — риск бана)",
     ["Aimbot Enabled"] = "Аимбот", ["Hold Key"] = "Клавиша удержания",
     ["Aimbot FOV Radius"] = "Радиус FOV аимбота", ["Smoothness"] = "Плавность",
     ["Aimbot Bone"] = "Кость аимбота", ["No Recoil"] = "Без отдачи",
@@ -2529,10 +2568,11 @@ local function buildUI()
     wToggle(sc, "noclip", "Noclip Legit")
     local fNcCar = wToggle(sc, "noclipCar", "Noclip Car")
     openGroup(fNcCar, "noclipCar")
-    wSlider(sc, "carSpeed", "Car Speed", 16, 200, 2, "%d")
+    wSlider(sc, "carSpeed", "Car Speed", 8, 60, 2, "%d")
     wKeybind(sc, "noclipBoostKey", "Boost Key")
-    wSlider(sc, "boostMult", "Boost Mult", 1.2, 6, 0.1, "%.1f")
+    wSlider(sc, "boostMult", "Boost Mult", 1.0, 2.0, 0.1, "%.1f")
     wToggle(sc, "carMouseLock", "Lock Mouse in Car", nil, true)
+    wNote(sc, "Safe car speed: 20-35 (higher = ban risk)")
     closeGroup()
     section(sc, "MOVEMENT")
     local fWs = wToggle(sc, "wsEnable", "Walk Speed")
@@ -2546,7 +2586,7 @@ local function buildUI()
     wSlider(sc, "bhopBoost", "Bhop Boost", 1.0, 2.0, 0.05, "%.2f")
     wToggle(sc, "autoStrafe", "Auto Strafe")
     wSlider(sc, "autoStrafePower", "Auto Strafe Power", 4, 24, 1, "%d")
-    wNote(sc, "Hold LShift to boost up to Max Speed")
+    wNote(sc, "Hold LShift: max Bhop Boost + Auto Strafe (capped by Max Speed)")
     closeGroup()
     section(sc, "QUICK VERTICAL MOVE")
     wButton(sc, "Surface Up to Floor [H]", "Surface Up", actionSurfaceUp)
@@ -2864,22 +2904,35 @@ local function recoilStep(dt)
     nr.lastP, nr.lastY = p, y
 end
 
+local aaYaw, aaTimer, aaSide = 0, 0, 1
+local aaWasActive = false
+local aaActiveNow = false
+local aaAutoRot = false
+
 -- camera aimbot + recoil compensation (runs after the game's camera scripts)
 pcall(function()
     RunService:BindToRenderStep("RRHUB_AIM", Enum.RenderPriority.Last.Value - 1, function(dt)
         if unloaded then return end
-        -- Anti-Aim: "Show My Spin" off -> your own view keeps facing the camera (the yaw spin stays on the replicated root)
-        if C.antiaim and C.aaShowSpin == false then
+        -- Anti-Aim visual — applied after the game's own character/camera scripts so nothing overrides it:
+        -- Show My Spin on  -> your character visibly spins (whole body, after anything the game does this frame)
+        -- Show My Spin off -> your character keeps facing the camera (the spun yaw stays in the replicated root)
+        if C.antiaim and aaActiveNow then
             local chV, hrpV = getChar()
             if chV and hrpV then
-                pcall(function()
-                    local camV = Workspace.CurrentCamera
-                    local f = camV and camV.CFrame.LookVector or Vector3.new(0, 0, -1)
-                    local flat = Vector3.new(f.X, 0, f.Z)
-                    if flat.Magnitude > 0.01 then
-                        hrpV.CFrame = CFrame.lookAt(hrpV.Position, hrpV.Position + flat.Unit)
-                    end
-                end)
+                if C.aaShowSpin then
+                    pcall(function()
+                        hrpV.CFrame = CFrame.new(hrpV.Position) * CFrame.Angles(0, math.rad(aaYaw), 0)
+                    end)
+                else
+                    pcall(function()
+                        local camV = Workspace.CurrentCamera
+                        local f = camV and camV.CFrame.LookVector or Vector3.new(0, 0, -1)
+                        local flat = Vector3.new(f.X, 0, f.Z)
+                        if flat.Magnitude > 0.01 then
+                            hrpV.CFrame = CFrame.lookAt(hrpV.Position, hrpV.Position + flat.Unit)
+                        end
+                    end)
+                end
             end
         end
         pcall(recoilStep, dt)
@@ -2906,8 +2959,6 @@ end)
 local acc = { npc = 0, prompt = 0, world = 0, aura = 0, e = 0, opt = 0, cloot = 0 }
 local lastForceShot = 0
 local lastWeaponAttr, lastEquipAt = nil, 0
-local aaYaw, aaTimer, aaSide = 0, 0, 1
-local aaWasActive = false
 local aimBaseChar, aimBaseSpeed = nil, nil
 local noclipActive = false
 local noclipChar = nil
@@ -3172,11 +3223,11 @@ RunService.Heartbeat:Connect(function(dt)
             right = Vector3.new(right.X, 0, right.Z)
             if right.Magnitude < 0.01 then right = Vector3.new(1, 0, 0) else right = right.Unit end
             local boost = 1
-            if keyDown(tostring(C.noclipBoostKey)) then boost = tonumber(C.boostMult) or 2.5 end
+            if keyDown(tostring(C.noclipBoostKey)) then boost = math.clamp(tonumber(C.boostMult) or 1.5, 1, 2.0) end
             local w = (UserInputService:IsKeyDown(Enum.KeyCode.W) and 1 or 0) - (UserInputService:IsKeyDown(Enum.KeyCode.S) and 1 or 0)
             local d = (UserInputService:IsKeyDown(Enum.KeyCode.D) and 1 or 0) - (UserInputService:IsKeyDown(Enum.KeyCode.A) and 1 or 0)
             local up = (UserInputService:IsKeyDown(Enum.KeyCode.Space) and 1 or 0) - (UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) and 1 or 0)
-            local spd = (tonumber(C.carSpeed) or 48) * boost
+            local spd = math.min(math.clamp(tonumber(C.carSpeed) or 24, 8, 60) * boost, 60)
             local v = (fwd * w + right * d) * spd + Vector3.new(0, up * spd * 0.6, 0)
             if v.Magnitude > 0.05 then
                 rp.CFrame = rp.CFrame + v * dt
@@ -3330,17 +3381,7 @@ RunService.Heartbeat:Connect(function(dt)
         end
     end
 
-    -- Instant Reload: the moment RRReloading appears — clear it so the weapon is ready again
-    if C.instantReload then
-        local chR = LP.Character
-        if chR then
-            local rel = nil
-            pcall(function() rel = chR:GetAttribute("RRReloading") end)
-            if rel == true then
-                pcall(function() chR:SetAttribute("RRReloading", false) end)
-            end
-        end
-    end
+    -- Instant Reload is done by the task.wait / task.delay hook installed at the top of the script
 
     -- Anti Fall Animation: cancel the "knocked down" layout / ragdoll when hit by a car or thrown out of it
     if C.antiFall then
@@ -3382,13 +3423,13 @@ RunService.Heartbeat:Connect(function(dt)
                     local maxSpd = math.clamp(tonumber(C.maxSpeed) or 60, 16, 200)
                     local shiftHeld = UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
                     local boost = math.clamp(tonumber(C.bhopBoost) or 1.15, 1, 2.0)
-                    local baseSpd = (tonumber(humB.WalkSpeed) or 16) * boost
+                    local strafePow = math.clamp(tonumber(C.autoStrafePower) or 12, 4, 24)
                     if shiftHeld then
-                        -- hold LeftShift: boost up to the max allowed speed
-                        baseSpd = maxSpd
-                    else
-                        baseSpd = math.min(baseSpd, maxSpd)
+                        -- LeftShift: maximum allowed bhop boost + max auto strafe (still capped by Max Speed)
+                        boost = 2.0
+                        strafePow = 24
                     end
+                    local baseSpd = math.min((tonumber(humB.WalkSpeed) or 16) * boost, maxSpd)
                     local mv = humB.MoveDirection
                     local moving = mv.Magnitude > 0.05
                     local kdW = UserInputService:IsKeyDown(Enum.KeyCode.W)
@@ -3430,7 +3471,7 @@ RunService.Heartbeat:Connect(function(dt)
                         local want = dir * spd
                         local alpha = 0.35
                         if C.autoStrafe then
-                            alpha = math.clamp((tonumber(C.autoStrafePower) or 12) * dt, 0.02, 1)
+                            alpha = math.clamp(strafePow * dt, 0.02, 1)
                         end
                         local newH = curH:Lerp(want, alpha)
                         hrpB.AssemblyLinearVelocity = Vector3.new(newH.X, vel.Y, newH.Z)
@@ -3460,6 +3501,7 @@ RunService.Heartbeat:Connect(function(dt)
             local aaSeated = false
             local aaUnsafe = false
             local aaHold = false
+            local hA = chA and chA:FindFirstChildOfClass("Humanoid") or nil
             if chA then
                 pcall(function()
                     local hA = chA:FindFirstChildOfClass("Humanoid")
@@ -3512,17 +3554,38 @@ RunService.Heartbeat:Connect(function(dt)
                         aaYaw = math.random(0, 359)
                     end
                 end
+                -- stop the humanoid from fighting our rotation (AutoRotate torque is what was slowing movement)
+                if hA and hA.AutoRotate then
+                    pcall(function() hA.AutoRotate = false end)
+                    aaAutoRot = true
+                end
                 pcall(function()
                     hrpA.CFrame = CFrame.new(hrpA.Position) * CFrame.Angles(0, math.rad(aaYaw), 0)
                 end)
                 aaWasActive = true
-            elseif aaWasActive then
-                aaWasActive = false
-                aaFaceCamera(hrpA)
+                aaActiveNow = true
+            else
+                aaActiveNow = false
+                if aaAutoRot then
+                    aaAutoRot = false
+                    if hA then pcall(function() hA.AutoRotate = true end) end
+                end
+                if aaWasActive then
+                    aaWasActive = false
+                    aaFaceCamera(hrpA)
+                end
             end
-        elseif aaWasActive then
-            aaWasActive = false
-            aaFaceCamera(getHRP())
+        else
+            aaActiveNow = false
+            if aaAutoRot then
+                aaAutoRot = false
+                local _, _, humR = getChar()
+                if humR then pcall(function() humR.AutoRotate = true end) end
+            end
+            if aaWasActive then
+                aaWasActive = false
+                aaFaceCamera(getHRP())
+            end
         end
     end
 
