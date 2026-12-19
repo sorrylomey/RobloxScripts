@@ -87,7 +87,7 @@ local DEFAULTS = {
     silentFov = 140, targetBone = 1, hitChance = 100, targetNpcs = false,
     -- combat :: camera aimbot
     aimbot = false, holdKey = "RightMouse", aimFovLimit = true, aimFovCircle = false,
-    aimFov = 160, smoothness = 0.35, aimBone = 1,
+    aimFov = 160, smoothMode = 5, aimBone = 1,
     -- combat :: weapon mods
     noRecoil = false, noSpread = false, noSway = false, instantEquip = false,
     fireRateBoost = false, fireRateMult = 1.5, punchBoost = false, punchMult = 2,
@@ -103,10 +103,12 @@ local DEFAULTS = {
     noclip = false, noclipMode = 1, glide = 12, vSpeed = 8, hover = false,
     autoOpenDoors = true, serverGuard = true, noclipKey = "N",
     -- visuals
-    esp = false, espBoxes = true, espBoxFill = true, espPolice = true, espCriminal = true, espPeaceful = true,
-    espNames = true, espHealth = true, espWeapon = true, espDist = true,
-    espTracers = false, espTeam = true, espMax = 1000,
+    esp = false, espBoxes = true, espBoxFill = true, colorRole = true, espHealth = true, espDist = true,
+    espNames = true, espThickness = 1.6, espTextSize = 13, espFillAlpha = 0.84,
+    espMax = 3000,
     lootEsp = false, top5 = false, includeCargo = true, lootEspMin = 0,
+    -- antiaim
+    antiaim = false, antiaimMode = 1, antiaimSpeed = 720,
     -- world
     fullbright = false, customTime = false, clock = 14, brightness = 2, noShadows = false, noFog = false,
     fogDensity = 0.15, fogHaze = 0, fogEdit = false, weather = 1, skybox = 1, noDeathBlur = false, noBloom = false,
@@ -143,9 +145,63 @@ local function save(force)
     fs.write(CFG_FILE, HttpService:JSONEncode(out))
 end
 
+-- ====================== CONFIG PROFILES ======================
+local PROFILES_FILE = "robrushhub_configs.json"
+local Profiles = {}
+do
+    local raw = fs.read(PROFILES_FILE)
+    if raw then
+        local ok, d = pcall(function() return HttpService:JSONDecode(raw) end)
+        if ok and type(d) == "table" then Profiles = d end
+    end
+end
+local cfgName = "cfg1"
+
+local function profilesWrite()
+    fs.write(PROFILES_FILE, HttpService:JSONEncode(Profiles))
+end
+
+local function profileSave(name)
+    name = tostring(name or "")
+    if name == "" then return false end
+    local snap = {}
+    for k, v in pairs(DEFAULTS) do
+        if k ~= "binds" then snap[k] = C[k] end
+    end
+    Profiles[name] = snap
+    profilesWrite()
+    return true
+end
+
+local function profileLoad(name)
+    name = tostring(name or "")
+    local d = Profiles[name]
+    if type(d) ~= "table" then return false end
+    for k, v in pairs(DEFAULTS) do
+        if k ~= "binds" and d[k] ~= nil and type(d[k]) == type(v) then C[k] = d[k] end
+    end
+    C.lang = (C.lang == "ru") and "ru" or "en"
+    C.langIdx = (C.lang == "ru") and 2 or 1
+    C.scale = math.clamp(tonumber(C.scale) or 1, 0.75, 1.35)
+    save(true)
+    return true
+end
+
+local function profileDelete(name)
+    name = tostring(name or "")
+    if Profiles[name] ~= nil then
+        Profiles[name] = nil
+        profilesWrite()
+        return true
+    end
+    return false
+end
+
 -- ====================== OPTIONS ======================
 local OPTS = {
-    bones = { "Head", "UpperTorso", "HumanoidRootPart" },
+    bones = { "Head", "Neck", "Chest", "HumanoidRootPart" },
+    smooth = { "1", "2", "3", "4", "5", "6", "7", "8", "9", "10" },
+    aamode = { "Spin", "Jitter", "Random" },
     farmMode = { "Loot & Sell (Smart)", "Loot Only", "Sell Only" },
     navigation = { "Smart Pathfind (Legit)", "Direct Glide", "Teleport" },
     noclipMode = { "Phase Glide", "Simple", "Legit" },
@@ -218,6 +274,18 @@ local RU = {
     ["Status"] = "Статус", ["Idle"] = "Ожидание", ["Ready"] = "Готов", ["Active"] = "Активно",
     ["ESP"] = "ESP", ["Police ESP"] = "ESP полиции", ["Criminal ESP"] = "ESP преступников",
     ["Peaceful ESP"] = "ESP мирных", ["Box"] = "Рамка", ["Box fill"] = "Заливка рамки",
+    ["Color Role"] = "Цвет роли", ["Health & Armor"] = "ХП и броня",
+    ["Names & Roles"] = "Ники и роли", ["Box Thickness"] = "Толщина рамки",
+    ["Text Size"] = "Размер текста", ["Fill Transparency"] = "Прозрачность заливки",
+    ["Neck"] = "Шея", ["Chest"] = "Грудь",
+    ["ANTI-AIM"] = "АНТИ-АИМ", ["Anti-Aim"] = "Анти-аим", ["AA Mode"] = "Режим AA",
+    ["Spin"] = "Спин", ["Jitter"] = "Джиттер", ["Random"] = "Рандом",
+    ["AA Speed (°/s)"] = "Скорость AA (°/с)",
+    ["Police"] = "Полиция", ["Criminal"] = "Преступник", ["Civilian"] = "Мирный",
+    ["CONFIGS"] = "КОНФИГИ", ["Config Name"] = "Имя конфига",
+    ["Save Config"] = "Сохранить конфиг", ["Save"] = "Сохранить",
+    ["Load Config"] = "Загрузить конфиг", ["Load"] = "Загрузить",
+    ["Delete Config"] = "Удалить конфиг", ["Delete"] = "Удалить",
     ["Welcome back"] = "С возвращением", ["Copied"] = "Скопировано",
     ["Aim"] = "Прицел", ["Rage"] = "Рейдж", ["Visuals"] = "Визуал", ["Settings"] = "Настройки",
     ["Head"] = "Голова", ["UpperTorso"] = "Верх тела", ["HumanoidRootPart"] = "Корень",
@@ -316,23 +384,40 @@ end
 
 local function newEsp()
     local e = {}
+    e.fill = Drawing.new("Square")
+    e.fill.Thickness = 0
+    e.fill.Filled = true
+    e.fill.Transparency = 0.84
+    e.fill.Visible = false
     e.box = Drawing.new("Square")
-    e.box.Color = Color3.fromRGB(255, 255, 255)
-    e.box.Thickness = 1.5
+    e.box.Color = Color3.fromRGB(230, 235, 245)
+    e.box.Thickness = 1.6
     e.box.Filled = false
     e.box.Visible = false
     e.hpBack = Drawing.new("Square")
     e.hpBack.Color = Color3.fromRGB(0, 0, 0)
     e.hpBack.Thickness = 0
     e.hpBack.Filled = true
-    e.hpBack.Transparency = 0.5
+    e.hpBack.Transparency = 0.45
     e.hpBack.Visible = false
     e.hpFill = Drawing.new("Square")
     e.hpFill.Color = Color3.fromRGB(80, 255, 120)
     e.hpFill.Thickness = 0
     e.hpFill.Filled = true
-    e.hpFill.Transparency = 0.1
+    e.hpFill.Transparency = 0.05
     e.hpFill.Visible = false
+    e.armBack = Drawing.new("Square")
+    e.armBack.Color = Color3.fromRGB(0, 0, 0)
+    e.armBack.Thickness = 0
+    e.armBack.Filled = true
+    e.armBack.Transparency = 0.45
+    e.armBack.Visible = false
+    e.armFill = Drawing.new("Square")
+    e.armFill.Color = Color3.fromRGB(90, 170, 255)
+    e.armFill.Thickness = 0
+    e.armFill.Filled = true
+    e.armFill.Transparency = 0.05
+    e.armFill.Visible = false
     e.name = Drawing.new("Text")
     e.name.Size = 13
     e.name.Color = Color3.fromRGB(255, 255, 255)
@@ -340,43 +425,33 @@ local function newEsp()
     e.name.Outline = true
     e.name.OutlineColor = Color3.fromRGB(0, 0, 0)
     e.name.Visible = false
-    e.info = Drawing.new("Text")
-    e.info.Size = 11
-    e.info.Color = Color3.fromRGB(180, 195, 215)
-    e.info.Center = true
-    e.info.Outline = true
-    e.info.OutlineColor = Color3.fromRGB(0, 0, 0)
-    e.info.Visible = false
-    e.dist = Drawing.new("Text")
-    e.dist.Size = 11
-    e.dist.Color = Color3.fromRGB(150, 170, 255)
-    e.dist.Center = true
-    e.dist.Outline = true
-    e.dist.OutlineColor = Color3.fromRGB(0, 0, 0)
-    e.dist.Visible = false
-    e.tracer = Drawing.new("Line")
-    e.tracer.Color = Color3.fromRGB(255, 255, 255)
-    e.tracer.Thickness = 1
-    e.tracer.Transparency = 0.4
-    e.tracer.Visible = false
-    e.fill = Drawing.new("Square")
-    e.fill.Color = Color3.fromRGB(18, 14, 28)
-    e.fill.Thickness = 0
-    e.fill.Filled = true
-    e.fill.Transparency = 0.5
-    e.fill.Visible = false
+    e.role = Drawing.new("Text")
+    e.role.Size = 11
+    e.role.Color = Color3.fromRGB(255, 255, 255)
+    e.role.Center = true
+    e.role.Outline = true
+    e.role.OutlineColor = Color3.fromRGB(0, 0, 0)
+    e.role.Visible = false
+    e.stats = Drawing.new("Text")
+    e.stats.Size = 11
+    e.stats.Color = Color3.fromRGB(220, 225, 240)
+    e.stats.Center = true
+    e.stats.Outline = true
+    e.stats.OutlineColor = Color3.fromRGB(0, 0, 0)
+    e.stats.Visible = false
     return e
 end
 
 local function hideEsp(e)
+    e.fill.Visible = false
     e.box.Visible = false
     e.hpBack.Visible = false
     e.hpFill.Visible = false
+    e.armBack.Visible = false
+    e.armFill.Visible = false
     e.name.Visible = false
-    e.info.Visible = false
-    e.dist.Visible = false
-    e.tracer.Visible = false
-    e.fill.Visible = false
+    e.role.Visible = false
+    e.stats.Visible = false
 end
 
 local toolItems = {}
@@ -414,6 +489,32 @@ local function roleClass(p, ch)
     return "peaceful"
 end
 
+local ROLE_COL = {
+    police = Color3.fromRGB(64, 140, 255),
+    criminal = Color3.fromRGB(240, 72, 72),
+    peaceful = Color3.fromRGB(70, 220, 120),
+}
+
+local function roleLabel(cls)
+    if cls == "police" then return "Police" end
+    if cls == "criminal" then return "Criminal" end
+    return "Civilian"
+end
+
+local function armorOf(p, ch)
+    local v = nil
+    pcall(function()
+        v = ch:GetAttribute("Armor") or ch:GetAttribute("Armour") or ch:GetAttribute("armor") or ch:GetAttribute("ArmourValue")
+        if v == nil then v = p:GetAttribute("Armor") or p:GetAttribute("Armour") end
+        if v == nil then
+            local nv = ch:FindFirstChild("Armor", true) or ch:FindFirstChild("Armour", true)
+            if nv and nv:IsA("ValueBase") then v = nv.Value end
+        end
+    end)
+    if type(v) == "number" then return math.floor(v) end
+    return nil
+end
+
 local function updateESP()
     if not canDraw then return end
     local cam = Workspace.CurrentCamera
@@ -441,23 +542,15 @@ local function updateESP()
                 local hum = ch and ch:FindFirstChildOfClass("Humanoid")
                 local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
                 if hum and hrp and hum.Health > 0 then
-                    local skip = false
-                    if C.espTeam and LP.Team and p.Team and p.Team == LP.Team then skip = true end
-                    if not skip then
-                        local cls = roleClass(p, ch)
-                        if (cls == "police" and not C.espPolice) or (cls == "criminal" and not C.espCriminal) or (cls == "peaceful" and not C.espPeaceful) then
-                            skip = true
-                        end
-                    end
                     local dist = (hrp.Position - cam.CFrame.Position).Magnitude
-                    if not skip and dist <= (tonumber(C.espMax) or 1000) then
+                    if dist <= (tonumber(C.espMax) or 3000) then
                         local head = ch:FindFirstChild("Head", true) or hrp
                         local topV, onTop = cam:WorldToViewportPoint(head.Position + Vector3.new(0, 0.5, 0))
                         local botV, onBot = cam:WorldToViewportPoint(hrp.Position - Vector3.new(0, 3.1, 0))
                         if onTop and onBot and topV.Z > 0 and botV.Z > 0 then
                             local y1, y2 = topV.Y, botV.Y
                             if y2 < y1 then y1, y2 = y2, y1 end
-                            local h = math.clamp(y2 - y1, 10, 1600)
+                            local h = math.clamp(y2 - y1, 10, 2400)
                             local w = h * 0.62
                             local cxm = (topV.X + botV.X) / 2
                             local bx = cxm - w / 2
@@ -465,11 +558,18 @@ local function updateESP()
                             local e = espPool[used]
                             if not e then e = newEsp(); espPool[used] = e end
 
+                            local cls = roleClass(p, ch)
+                            local rc = ROLE_COL[cls]
+                            local col = C.colorRole and rc or Color3.fromRGB(230, 235, 245)
+
                             e.fill.Visible = C.espBoxes == true and C.espBoxFill == true
+                            e.fill.Color = col
                             e.fill.Position = Vector2.new(bx, y1)
                             e.fill.Size = Vector2.new(w, h)
+                            e.fill.Transparency = 0.84
 
                             e.box.Visible = C.espBoxes == true
+                            e.box.Color = col
                             e.box.Position = Vector2.new(bx, y1)
                             e.box.Size = Vector2.new(w, h)
 
@@ -482,30 +582,36 @@ local function updateESP()
                             e.hpFill.Size = Vector2.new(3, h * frac)
                             e.hpFill.Color = Color3.fromRGB(math.floor(255 * (1 - frac)), math.floor(255 * frac), 70)
 
-                            e.name.Visible = C.espNames == true
+                            local armor = armorOf(p, ch)
+                            local afrac = armor and math.clamp(armor / 100, 0, 1) or nil
+                            e.armBack.Visible = C.espHealth == true and afrac ~= nil
+                            e.armBack.Position = Vector2.new(bx - 12, y1)
+                            e.armBack.Size = Vector2.new(3, h)
+                            e.armFill.Visible = C.espHealth == true and afrac ~= nil
+                            e.armFill.Position = Vector2.new(bx - 12, y1 + h * (1 - (afrac or 0)))
+                            e.armFill.Size = Vector2.new(3, h * (afrac or 0))
+
+                            e.name.Visible = true
+                            e.name.Color = col
                             e.name.Text = p.DisplayName or p.Name
-                            e.name.Position = Vector2.new(cxm, y1 - 30)
+                            e.name.Position = Vector2.new(cxm, y1 - 36)
 
-                            local partsTxt = {}
-                            if C.espNames then
-                                local r = roleOf(p, ch)
-                                if r ~= "" then partsTxt[#partsTxt + 1] = r end
+                            e.role.Visible = true
+                            e.role.Color = rc
+                            e.role.Text = T(roleLabel(cls))
+                            e.role.Position = Vector2.new(cxm, y1 - 22)
+
+                            local parts = {}
+                            if C.espHealth then
+                                parts[#parts + 1] = string.format("HP %d", math.floor(hum.Health))
+                                if armor ~= nil then parts[#parts + 1] = string.format("ARM %d", armor) end
                             end
-                            if C.espWeapon then
-                                local tool = ch:FindFirstChildOfClass("Tool")
-                                if tool then partsTxt[#partsTxt + 1] = tool.Name end
+                            if C.espDist then
+                                parts[#parts + 1] = string.format("%d studs", math.floor(dist))
                             end
-                            e.info.Visible = #partsTxt > 0
-                            e.info.Text = table.concat(partsTxt, " | ")
-                            e.info.Position = Vector2.new(cxm, y1 - 16)
-
-                            e.dist.Visible = C.espDist == true
-                            e.dist.Text = string.format("%d studs", math.floor(dist))
-                            e.dist.Position = Vector2.new(cxm, y2 + 8)
-
-                            e.tracer.Visible = C.espTracers == true
-                            e.tracer.From = Vector2.new(cx, vp.Y)
-                            e.tracer.To = Vector2.new(cxm, y2)
+                            e.stats.Visible = #parts > 0
+                            e.stats.Text = table.concat(parts, " | ")
+                            e.stats.Position = Vector2.new(cxm, y2 + 6)
                         end
                     end
                 end
@@ -920,6 +1026,7 @@ local function buildUI()
     for k in pairs(statusSet) do statusSet[k] = nil end
     for k in pairs(captures) do captures[k] = nil end
     for k in pairs(lastStatus) do lastStatus[k] = nil end
+    for k in pairs(toggleRefs) do toggleRefs[k] = nil end
 
     local cam = Workspace.CurrentCamera
     local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
@@ -1115,7 +1222,7 @@ local function buildUI()
 
     local function wToggle(sc, key, labelKey, cb)
         local f = card(sc, 34)
-        rowLabel(f, T(labelKey), 60)
+        rowLabel(f, T(labelKey), 96)
         local sw = N("Frame", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -10, 0.5, 0), Size = UDim2.fromOffset(34, 18), BackgroundColor3 = COL.off, BorderSizePixel = 0 }, f)
         corner(sw, 9)
         local knob = N("Frame", { Size = UDim2.fromOffset(14, 14), Position = UDim2.new(0, 2, 0.5, -7), BackgroundColor3 = WHITE, BorderSizePixel = 0 }, sw)
@@ -1135,6 +1242,31 @@ local function buildUI()
             save()
             if cb then pcall(cb) end
         end)
+
+        -- bind chip: click, press a key -> that key toggles this feature (Backspace clears)
+        local chip = N("TextButton", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -48, 0.5, 0), Size = UDim2.fromOffset(36, 18), BackgroundColor3 = COL.chip, BorderSizePixel = 0, Text = "", AutoButtonColor = false }, f)
+        corner(chip, 4)
+        N("UIStroke", { Color = COL.stroke, Thickness = 1, Transparency = 0.25 }, chip)
+        local clbl = N("TextLabel", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Font = Enum.Font.GothamSemibold, TextSize = 9, Text = "", TextColor3 = COL.blue, TextXAlignment = Enum.TextXAlignment.Center }, chip)
+        local function paintBind()
+            local bk = C.binds[key]
+            clbl.Text = bk and shortKey(bk) or "-"
+            clbl.TextColor3 = bk and COL.blue or COL.muted
+        end
+        paintBind()
+        chip.MouseButton1Click:Connect(function()
+            bindCapture = key
+            clbl.Text = "..."
+        end)
+
+        toggleRefs[key] = {
+            sync = function()
+                on = C[key] == true
+                paint(true)
+            end,
+            repaintBind = paintBind,
+            cb = cb,
+        }
         return f
     end
 
@@ -1267,6 +1399,23 @@ local function buildUI()
         return f
     end
 
+    local function wInput(sc, labelKey, initial, changed)
+        local f = card(sc, 34)
+        rowLabel(f, T(labelKey), 130)
+        local box = N("TextBox", {
+            AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -10, 0.5, 0), Size = UDim2.fromOffset(120, 20),
+            BackgroundColor3 = COL.chip, BorderSizePixel = 0, Font = Enum.Font.GothamSemibold, TextSize = 11,
+            Text = initial or "", PlaceholderText = "name...", PlaceholderColor3 = COL.muted,
+            TextColor3 = COL.blue, TextXAlignment = Enum.TextXAlignment.Center, ClearTextOnFocus = false,
+        }, f)
+        corner(box, 5)
+        N("UIStroke", { Color = COL.stroke, Thickness = 1, Transparency = 0.25 }, box)
+        box:GetPropertyChangedSignal("Text"):Connect(function()
+            if changed then pcall(changed, box.Text) end
+        end)
+        return box
+    end
+
     local function doRebuild()
         task.defer(rebuildUI)
     end
@@ -1275,18 +1424,12 @@ local function buildUI()
     local sc = makePage("visuals")
     section(sc, "PLAYER ESP")
     wToggle(sc, "esp", "ESP")
-    wToggle(sc, "espPolice", "Police ESP")
-    wToggle(sc, "espCriminal", "Criminal ESP")
-    wToggle(sc, "espPeaceful", "Peaceful ESP")
     wToggle(sc, "espBoxes", "Box")
     wToggle(sc, "espBoxFill", "Box fill")
-    wToggle(sc, "espNames", "Names & Role")
-    wToggle(sc, "espHealth", "Health Bars")
-    wToggle(sc, "espWeapon", "Equipped Weapon")
+    wToggle(sc, "colorRole", "Color Role")
+    wToggle(sc, "espHealth", "Health & Armor")
     wToggle(sc, "espDist", "Distance")
-    wToggle(sc, "espTracers", "Tracers")
-    wToggle(sc, "espTeam", "Team Check")
-    wSlider(sc, "espMax", "ESP Max Distance", 100, 5000, 10, "%d")
+    wSlider(sc, "espMax", "ESP Max Distance", 100, 3000, 10, "%d")
     section(sc, "VALUABLE LOOT ESP")
     wToggle(sc, "lootEsp", "Top Value Item Locator")
     wToggle(sc, "top5", "Show Top 5 Items")
@@ -1407,6 +1550,16 @@ local function buildUI()
     end)
     wButton(sc, "Collapse to Logo", "Collapse", function() setCollapsed(true) end)
     wButton(sc, "Unload Script", "Unload", function() unload() end, true)
+    section(sc, "CONFIGS")
+    wInput(sc, "Config Name", cfgName, function(v) cfgName = v end)
+    wButton(sc, "Save Config", "Save", function() profileSave(cfgName) end)
+    wButton(sc, "Load Config", "Load", function()
+        if profileLoad(cfgName) then
+            applyWorld()
+            doRebuild()
+        end
+    end)
+    wButton(sc, "Delete Config", "Delete", function() profileDelete(cfgName) end, true)
 
     -- ---------- tabs ----------
     local function showTab(id)
@@ -1493,6 +1646,20 @@ end
 -- ====================== GLOBAL INPUT ======================
 UserInputService.InputBegan:Connect(function(input, gp)
     if input.KeyCode ~= Enum.KeyCode.Unknown then heldKeys[input.KeyCode.Name] = true end
+    if bindCapture then
+        local k = bindCapture
+        if input.KeyCode == Enum.KeyCode.Backspace or input.KeyCode == Enum.KeyCode.Delete then
+            C.binds[k] = nil
+        else
+            local nm = inputName(input)
+            if nm then C.binds[k] = nm end
+        end
+        bindCapture = nil
+        save()
+        local ref = toggleRefs[k]
+        if ref and ref.repaintBind then pcall(ref.repaintBind) end
+        return
+    end
     if captureField then
         local nm = inputName(input)
         if nm then
@@ -1504,6 +1671,22 @@ UserInputService.InputBegan:Connect(function(input, gp)
             if f then pcall(f) end
         end
         return
+    end
+    if input.KeyCode ~= Enum.KeyCode.Unknown then
+        local focused = nil
+        pcall(function() focused = UserInputService:GetFocusedTextBox() end)
+        if not focused then
+            local kn = input.KeyCode.Name
+            for feat, bkey in pairs(C.binds) do
+                local ref = toggleRefs[feat]
+                if bkey == kn and ref then
+                    C[feat] = not (C[feat] == true)
+                    save()
+                    pcall(ref.sync)
+                    if ref.cb then pcall(ref.cb) end
+                end
+            end
+        end
     end
     if not gp and input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode.Name == tostring(C.menuKey) then
         menuShown = not menuShown
@@ -1578,7 +1761,7 @@ local function recoilStep(dt)
         end
     end
 
-    if (C.noRecoil or C.noSway) and hasTool then
+    if C.noRecoil or C.noSway then
         if firing then nr.guard = true end
         if nr.guard then
             local sp = nr.sensP or -0.25
@@ -1604,7 +1787,7 @@ end
 
 -- camera aimbot + recoil compensation (runs after the game's camera scripts)
 pcall(function()
-    RunService:BindToRenderStep("RRHUB_AIM", Enum.RenderPriority.Camera.Value + 1, function(dt)
+    RunService:BindToRenderStep("RRHUB_AIM", Enum.RenderPriority.Last.Value - 1, function(dt)
         if unloaded then return end
         pcall(recoilStep, dt)
         if not C.aimbot then return end
@@ -1623,8 +1806,52 @@ pcall(function()
 end)
 
 local acc = { npc = 0, prompt = 0, world = 0, aura = 0 }
-local noclipState = false
+local noclipActive = false
 local noclipChar = nil
+local noclipSaved = {}
+local legitPulse = 0
+local legitHold = 0
+local legitRayParams = RaycastParams.new()
+if not pcall(function() legitRayParams.FilterType = Enum.RaycastFilterType.Exclude end) then
+    pcall(function() legitRayParams.FilterType = Enum.RaycastFilterType.Blacklist end)
+end
+
+local function disableCollisions(char)
+    noclipSaved = {}
+    for _, p in ipairs(char:GetDescendants()) do
+        if p:IsA("BasePart") then
+            local ok, cc = pcall(function() return p.CanCollide end)
+            if ok then noclipSaved[p] = cc end
+            pcall(function() p.CanCollide = false end)
+        end
+    end
+end
+
+local function restoreCollisions()
+    for p, v in pairs(noclipSaved) do
+        if p and p.Parent then pcall(function() p.CanCollide = v end) end
+    end
+    noclipSaved = {}
+end
+
+local function finishNoclip(char, hrp, hum)
+    restoreCollisions()
+    if hrp then
+        pcall(function() hrp.AssemblyLinearVelocity = Vector3.zero end)
+        local params = RaycastParams.new()
+        if not pcall(function() params.FilterType = Enum.RaycastFilterType.Exclude end) then
+            pcall(function() params.FilterType = Enum.RaycastFilterType.Blacklist end)
+        end
+        params.FilterDescendantsInstances = { char }
+        local ok, hit = pcall(function() return Workspace:Raycast(hrp.Position, Vector3.new(0, -14, 0), params) end)
+        if ok and hit and (hrp.Position.Y - hit.Position.Y) <= 8 then
+            hrp.CFrame = hrp.CFrame + Vector3.new(0, hit.Position.Y + 3 - hrp.Position.Y, 0)
+        end
+    end
+    if hum then
+        pcall(function() hum:ChangeState(Enum.HumanoidStateType.Freefall) end)
+    end
+end
 
 RunService.Heartbeat:Connect(function(dt)
     if unloaded then return end
@@ -1654,16 +1881,69 @@ RunService.Heartbeat:Connect(function(dt)
     local char, hrp, hum = getChar()
     if char and hrp and hum then
         local active = C.noclip == true or keyDown(tostring(C.noclipKey))
-        if noclipState ~= active or noclipChar ~= char then
-            noclipState = active
+        local mode = math.floor(tonumber(C.noclipMode) or 1)
+        if noclipChar ~= char then
+            if noclipActive then restoreCollisions() end
+            noclipActive = false
             noclipChar = char
-            for _, p in ipairs(char:GetDescendants()) do
-                if p:IsA("BasePart") then
-                    pcall(function() p.CanCollide = not active end)
+            legitPulse = 0
+            legitHold = 0
+        end
+        if not active then
+            if noclipActive then
+                noclipActive = false
+                finishNoclip(char, hrp, hum)
+            end
+            legitPulse = 0
+            legitHold = 0
+        elseif mode == 3 then
+            -- LEGIT: collisions stay on (walking/jumping normal). Collisions drop only while pushing into a wall.
+            local md = hum.MoveDirection
+            local blocked = false
+            if md.Magnitude > 0.1 then
+                legitRayParams.FilterDescendantsInstances = { char }
+                local ok, hit = pcall(function() return Workspace:Raycast(hrp.Position, md.Unit * 3.2, legitRayParams) end)
+                if ok and hit then blocked = true end
+            end
+            if blocked and legitHold < 0.6 then
+                legitPulse = 0.14
+            end
+            if legitPulse > 0 then
+                legitPulse = legitPulse - dt
+                legitHold = legitHold + dt
+                if not noclipActive then
+                    noclipActive = true
+                    disableCollisions(char)
+                end
+                if md.Magnitude > 0.1 then
+                    hrp.CFrame = hrp.CFrame + md.Unit * math.min(tonumber(C.glide) or 12, 18) * dt
+                end
+            else
+                legitHold = 0
+                if noclipActive then
+                    noclipActive = false
+                    restoreCollisions()
                 end
             end
-        end
-        if active then
+        elseif mode == 2 then
+            -- SIMPLE: level walk through anything (no collisions, no falling)
+            if not noclipActive then
+                noclipActive = true
+                disableCollisions(char)
+            end
+            local mv = hum.MoveDirection
+            local sp = (tonumber(C.glide) or 12) * (0.94 + math.random() * 0.12)
+            local v = Vector3.new(mv.X * sp, 0, mv.Z * sp)
+            if v.Magnitude > 0.05 then
+                hrp.CFrame = hrp.CFrame + v * dt
+            end
+            pcall(function() hrp.AssemblyLinearVelocity = Vector3.zero end)
+        else
+            -- PHASE GLIDE: fly through anything (Space up / Ctrl down)
+            if not noclipActive then
+                noclipActive = true
+                disableCollisions(char)
+            end
             local mv = hum.MoveDirection
             local up = 0
             if UserInputService:IsKeyDown(Enum.KeyCode.Space) then
@@ -1671,7 +1951,9 @@ RunService.Heartbeat:Connect(function(dt)
             elseif UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then
                 up = -1
             end
-            local v = Vector3.new(mv.X * (tonumber(C.glide) or 12), up * (tonumber(C.vSpeed) or 8), mv.Z * (tonumber(C.glide) or 12))
+            local sp = (tonumber(C.glide) or 12) * (0.94 + math.random() * 0.12)
+            local vsp = tonumber(C.vSpeed) or 8
+            local v = Vector3.new(mv.X * sp, up * vsp, mv.Z * sp)
             if v.Magnitude > 0.05 then
                 hrp.CFrame = hrp.CFrame + v * dt
             end
