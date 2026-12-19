@@ -1842,6 +1842,7 @@ local function buildUI()
     local pageOfSc = {}
     local searchText = ""
     local applyFilter = nil
+    local activeGroup = nil
 
     local SIDE = 160
 
@@ -1999,19 +2000,23 @@ local function buildUI()
         if not pid then return end
         local list = rowIndex[pid]
         if not list then list = {}; rowIndex[pid] = list end
-        list[#list + 1] = { frame = f, text = string.lower(tostring(label or "")), section = isSection == true }
+        list[#list + 1] = { frame = f, text = string.lower(tostring(label or "")), section = isSection == true, group = activeGroup }
     end
 
     applyFilter = function(pid)
         local q = searchText
         for _, e in ipairs(rowIndex[pid] or {}) do
+            local vis = true
             if q == "" then
-                e.frame.Visible = true
+                vis = true
             elseif e.section then
-                e.frame.Visible = false
+                vis = false
             else
-                e.frame.Visible = e.text:find(q, 1, true) ~= nil
+                vis = e.text:find(q, 1, true) ~= nil
             end
+            -- settings inside a collapsed feature group stay hidden (unless the search query finds them)
+            if vis and q == "" and e.group and not e.group.expanded then vis = false end
+            e.frame.Visible = vis
         end
     end
 
@@ -2034,6 +2039,7 @@ local function buildUI()
         local f = N("Frame", { Size = UDim2.new(1, -10, 0, h), BackgroundColor3 = COL.card, BorderSizePixel = 0, LayoutOrder = order(sc) }, sc)
         corner(f, 8)
         N("UIStroke", { Color = COL.stroke, Thickness = 1, Transparency = 0.6 }, f)
+        if activeGroup then activeGroup.rows[#activeGroup.rows + 1] = f end
         return f
     end
 
@@ -2058,9 +2064,42 @@ local function buildUI()
         return f
     end
 
+    -- collapsible feature groups: right-click a feature row (or click its arrow) to unfold its settings under it
+    local groups = {}
+    local function setGroupOpen(g, open)
+        g.expanded = open and true or false
+        if g.arrow then pcall(function() g.arrow.Rotation = g.expanded and -90 or 90 end) end
+        if applyFilter then pcall(applyFilter, curTab) end
+    end
+    local function openGroup(f, key)
+        if not f then activeGroup = nil; return nil end
+        local pad = (f._noBind and 56 or 100) + 16
+        if f._label then pcall(function() f._label.Size = UDim2.new(1, -pad, 1, 0) end) end
+        local arrow = N("TextButton", {
+            AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -(f._noBind and 56 or 100), 0.5, 0), Size = UDim2.fromOffset(16, 20),
+            BackgroundTransparency = 1, Text = ">", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = COL.muted,
+            AutoButtonColor = false, Rotation = 90,
+        }, f)
+        local g = { parent = f, arrow = arrow, rows = {}, expanded = false, key = key }
+        groups[#groups + 1] = g
+        f._group = g
+        local function flip() setGroupOpen(g, not g.expanded) end
+        arrow.MouseButton1Click:Connect(flip)
+        arrow.MouseButton2Click:Connect(flip)
+        if f._btn then f._btn.MouseButton2Click:Connect(flip) end
+        if f._chip then f._chip.MouseButton2Click:Connect(flip) end
+        activeGroup = g
+        return g
+    end
+    local function closeGroup()
+        activeGroup = nil
+    end
+
     local function wToggle(sc, key, labelKey, cb, noBind)
         local f = card(sc, 36)
-        rowLabel(f, T(labelKey), noBind and 56 or 100)
+        local lbl = rowLabel(f, T(labelKey), noBind and 56 or 100)
+        f._label = lbl
+        f._noBind = noBind
         local sw = N("Frame", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -12, 0.5, 0), Size = UDim2.fromOffset(36, 18), BackgroundColor3 = COL.off, BorderSizePixel = 0 }, f)
         corner(sw, 9)
         local knob = N("Frame", { Size = UDim2.fromOffset(14, 14), Position = UDim2.new(0, 2, 0.5, -7), BackgroundColor3 = WHITE, BorderSizePixel = 0 }, sw)
@@ -2073,6 +2112,7 @@ local function buildUI()
         end
         paint(false)
         local btn = N("TextButton", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "", AutoButtonColor = false }, f)
+        f._btn = btn
         btn.MouseButton1Click:Connect(function()
             on = not on
             C[key] = on
@@ -2104,6 +2144,7 @@ local function buildUI()
                 bindCapture = key
                 clbl.Text = "..."
             end)
+            f._chip = chip
             ref.repaintBind = paintBind
         else
             C.binds[key] = nil
@@ -2278,7 +2319,8 @@ local function buildUI()
     -- ===== VISUALS =====
     local sc = makePage("visuals")
     section(sc, "PLAYER ESP")
-    wToggle(sc, "esp", "ESP")
+    local fEsp = wToggle(sc, "esp", "ESP")
+    openGroup(fEsp, "esp")
     wToggle(sc, "espBoxes", "Box", nil, true)
     wSlider(sc, "espThickness", "Box Thickness", 0.5, 4, 0.5, "%.1f")
     wToggle(sc, "espBoxFill", "Box fill", nil, true)
@@ -2289,37 +2331,43 @@ local function buildUI()
     wToggle(sc, "espHealth", "Health & Armor", nil, true)
     wToggle(sc, "espDist", "Distance", nil, true)
     wSlider(sc, "espMax", "ESP Max Distance", 100, 3000, 10, "%d")
+    closeGroup()
     section(sc, "LOOT ESP")
-    wToggle(sc, "containerLoot", "Container Loot", nil, true)
+    local fLootEsp = wToggle(sc, "containerLoot", "Container Loot", nil, true)
+    openGroup(fLootEsp, "containerLoot")
     wToggle(sc, "lootRarCommon", "Show Common", nil, true)
     wToggle(sc, "lootRarEpic", "Show Epic", nil, true)
     wToggle(sc, "lootRarLegend", "Show Legendary", nil, true)
+    closeGroup()
     section(sc, "WORLD & LIGHTING")
-    wToggle(sc, "fullbright", "Fullbright", applyWorld)
-    wToggle(sc, "customTime", "Custom Time", applyWorld, true)
+    wToggle(sc, "fullbright", "Fullbright", applyWorld, true)
+    local fTime = wToggle(sc, "customTime", "Custom Time", applyWorld, true)
+    openGroup(fTime, "customTime")
     wSlider(sc, "clock", "Clock Time", 0, 24, 0.5, "%.1f", applyWorld)
+    closeGroup()
     wSlider(sc, "brightness", "Brightness", 0, 4, 0.1, "%.1f", applyWorld)
-    wToggle(sc, "noShadows", "Disable Shadows", applyWorld)
+    wToggle(sc, "noShadows", "Disable Shadows", applyWorld, true)
     local function fogEdited()
         C.fogEdit = true
         applyWorld()
     end
     wSlider(sc, "fogDensity", "Fog Density", 0, 1, 0.01, "%.2f", fogEdited)
     wSlider(sc, "fogHaze", "Fog Haze", 0, 1, 0.01, "%.2f", fogEdited)
-    wToggle(sc, "noFog", "No Fog / Clear Air", applyWorld)
+    wToggle(sc, "noFog", "No Fog / Clear Air", applyWorld, true)
     wCycler(sc, "skycolor", "Sky Color", OPTS.skycolor, applyWorld)
-    wToggle(sc, "noDeathBlur", "Disable Death Blur", applyWorld)
-    wToggle(sc, "noBloom", "Disable Bloom", applyWorld)
-    wToggle(sc, "noSunRays", "Disable SunRays", applyWorld)
-    wToggle(sc, "noDof", "Disable DepthOfField", applyWorld)
-    wToggle(sc, "noColorCorr", "Disable ColorCorrection", applyWorld)
+    wToggle(sc, "noDeathBlur", "Disable Death Blur", applyWorld, true)
+    wToggle(sc, "noBloom", "Disable Bloom", applyWorld, true)
+    wToggle(sc, "noSunRays", "Disable SunRays", applyWorld, true)
+    wToggle(sc, "noDof", "Disable DepthOfField", applyWorld, true)
+    wToggle(sc, "noColorCorr", "Disable ColorCorrection", applyWorld, true)
 
     -- ===== AIM =====
     sc = makePage("aim")
     section(sc, "SILENT AIM")
-    wToggle(sc, "silent", "Silent Aim Enabled")
+    local fSilent = wToggle(sc, "silent", "Silent Aim Enabled")
+    openGroup(fSilent, "silent")
     wToggle(sc, "autoShoot", "Auto Shoot")
-    wToggle(sc, "pixelAim", "Pixel Aim")
+    wToggle(sc, "pixelAim", "Pixel Aim", nil, true)
     wCycler(sc, "targetBone", "Target Bone", OPTS.bones)
     wSlider(sc, "hitChance", "Hit Chance (%)", 1, 100, 1, "%d")
     wToggle(sc, "silentFovLimit", "Use FOV Limit", nil, true)
@@ -2330,17 +2378,20 @@ local function buildUI()
     wToggle(sc, "wallShoot", "Shoot Through Walls")
     wToggle(sc, "triggerBot", "Trigger Bot")
     wSlider(sc, "aimDist", "Aim Max Distance", 50, 1500, 25, "%d")
+    closeGroup()
     section(sc, "CAMERA AIMBOT")
-    wToggle(sc, "aimbot", "Aimbot Enabled")
+    local fAim = wToggle(sc, "aimbot", "Aimbot Enabled")
+    openGroup(fAim, "aimbot")
     wKeybind(sc, "holdKey", "Hold Key")
     wCycler(sc, "smoothMode", "Smoothness", OPTS.smooth)
     wCycler(sc, "aimBone", "Aimbot Bone", OPTS.bones)
-    wToggle(sc, "predict", "Aim Prediction")
+    wToggle(sc, "predict", "Aim Prediction", nil, true)
     wSlider(sc, "bulletSpeed", "Bullet Speed", 150, 1500, 25, "%d")
     wToggle(sc, "aimFovLimit", "Use FOV Limit", nil, true)
     wToggle(sc, "aimFovCircle", "Draw Aimbot FOV", nil, true)
     wSlider(sc, "aimFov", "Aimbot FOV Radius", 20, 500, 1, "%d")
     wCycler(sc, "aimFovColor", "Aimbot FOV Color", OPTS.fovcolor)
+    closeGroup()
     section(sc, "TARGET FILTERS")
     wToggle(sc, "targetNpcs", "Target NPCs", nil, true)
     wToggle(sc, "teamCheck", "Team Check", nil, true)
@@ -2348,11 +2399,13 @@ local function buildUI()
     wToggle(sc, "aliveCheck", "Alive Check", nil, true)
     wToggle(sc, "ignoreDowned", "Ignore Downed / Arrested", nil, true)
     wToggle(sc, "targetCars", "Target Players in Cars", nil, true)
-    wToggle(sc, "targetVehicles", "Target Vehicles")
+    wToggle(sc, "targetVehicles", "Target Vehicles", nil, true)
     section(sc, "ANTI-AIM")
-    wToggle(sc, "antiaim", "Anti-Aim")
+    local fAA = wToggle(sc, "antiaim", "Anti-Aim")
+    openGroup(fAA, "antiaim")
     wCycler(sc, "antiaimMode", "AA Mode", OPTS.aamode)
     wSlider(sc, "antiaimSpeed", "AA Speed (°/s)", 90, 1800, 30, "%d")
+    closeGroup()
 
     -- ===== RAGE =====
     sc = makePage("rage")
@@ -2360,35 +2413,45 @@ local function buildUI()
     wToggle(sc, "noRecoil", "No Recoil")
     wToggle(sc, "noSpread", "No Spread")
     wToggle(sc, "noSway", "No Sway")
-    wToggle(sc, "noAimSlow", "No Slow on Aim")
+    wToggle(sc, "noAimSlow", "No Slow on Aim", nil, true)
     wToggle(sc, "instantEquip", "Instant Equip")
-    wToggle(sc, "fireRateBoost", "Fire Rate Boost")
+    local fFire = wToggle(sc, "fireRateBoost", "Fire Rate Boost")
+    openGroup(fFire, "fireRateBoost")
     wSlider(sc, "fireRateMult", "Fire Rate Mult", 0.5, 5, 0.05, "%.2f")
-    wToggle(sc, "punchBoost", "Punch Speed Boost")
+    closeGroup()
+    local fPunch = wToggle(sc, "punchBoost", "Punch Speed Boost")
+    openGroup(fPunch, "punchBoost")
     wSlider(sc, "punchMult", "Punch Speed Mult", 0.5, 10, 0.1, "%.1f")
+    closeGroup()
     section(sc, "LOOT AURA")
     wStatus(sc, "loot", "Idle")
-    wToggle(sc, "lootAura", "Auto Loot Aura")
-    wToggle(sc, "instaLoot", "Insta Loot (0s Items)")
-    wToggle(sc, "fastBatch", "Fast Batch / No Delay", nil, true)
+    local fAura = wToggle(sc, "lootAura", "Auto Loot Aura")
+    openGroup(fAura, "lootAura")
     wSlider(sc, "auraRadius", "Aura Radius (studs)", 1, 60, 1, "%d")
+    closeGroup()
+    wToggle(sc, "instaLoot", "Insta Loot (0s Items)", nil, true)
+    wToggle(sc, "fastBatch", "Fast Batch / No Delay", nil, true)
     wToggle(sc, "fastPrompt", "Fast Prompt Trigger", nil, true)
     section(sc, "COLLISION & PHASE")
     wStatus(sc, "move", "Ready")
     wToggle(sc, "antiFall", "Anti Fall Animation")
     wToggle(sc, "stopCar", "Stop Car on Player")
     wToggle(sc, "noclip", "Noclip Legit")
-    wToggle(sc, "noclipCar", "Noclip Car")
+    local fNcCar = wToggle(sc, "noclipCar", "Noclip Car")
+    openGroup(fNcCar, "noclipCar")
     wSlider(sc, "carSpeed", "Car Speed", 16, 200, 2, "%d")
     wKeybind(sc, "noclipBoostKey", "Boost Key")
     wSlider(sc, "boostMult", "Boost Mult", 1.2, 6, 0.1, "%.1f")
     wToggle(sc, "carMouseLock", "Lock Mouse in Car", nil, true)
+    closeGroup()
     section(sc, "MOVEMENT")
     wSlider(sc, "walkspeed", "Walk Speed", 8, 60, 1, "%d")
-    wToggle(sc, "bhop", "Bhop")
+    local fBhop = wToggle(sc, "bhop", "Bhop")
+    openGroup(fBhop, "bhop")
     wSlider(sc, "bhopBoost", "Bhop Boost", 1.0, 2.0, 0.05, "%.2f")
     wToggle(sc, "autoStrafe", "Auto Strafe")
     wSlider(sc, "autoStrafePower", "Auto Strafe Power", 4, 24, 1, "%d")
+    closeGroup()
     section(sc, "QUICK VERTICAL MOVE")
     wButton(sc, "Surface Up to Floor [H]", "Surface Up", actionSurfaceUp)
     wButton(sc, "Dive Down (-10 studs)", "Dive Down", actionDiveDown)
@@ -2396,8 +2459,10 @@ local function buildUI()
     -- ===== SETTINGS =====
     sc = makePage("settings")
     section(sc, "PERFORMANCE")
-    wToggle(sc, "fpsOpt", "FPS Optimizer", applyOptimizer)
+    local fOpt = wToggle(sc, "fpsOpt", "FPS Optimizer", applyOptimizer, true)
+    openGroup(fOpt, "fpsOpt")
     wCycler(sc, "fpsOptMode", "Optimizer Mode", OPTS.optmode, applyOptimizer)
+    closeGroup()
     section(sc, "INTERFACE")
     wCycler(sc, "theme", "Menu Color", OPTS.theme, function() doRebuild() end)
     section(sc, "LANGUAGE")
@@ -2898,12 +2963,7 @@ RunService.Heartbeat:Connect(function(dt)
         acc.prompt = 0
         scanPrompts()
     end
-    -- E held: keep firing the nearest prompt so long holds never block you
-    acc.e = acc.e + dt
-    if acc.e >= 0.15 then
-        acc.e = 0
-        if heldKeys["E"] then pcall(triggerNearPrompt, 11) end
-    end
+    -- E is triggered only by your own key press (InputBegan) — nothing auto-presses it
     -- searched container contents (LSStore attributes)
     acc.cloot = acc.cloot + dt
     if acc.cloot >= 0.4 then
@@ -3305,12 +3365,12 @@ RunService.Heartbeat:Connect(function(dt)
         end
     end
 
-    -- fast E prompts / loot aura
+    -- loot aura (auto-fires prompts around you only when the toggle is on);
+    -- Fast Prompt Trigger only makes prompts instant (HoldDuration = 0) — E is still pressed by you
     if acc.aura >= 0.12 then
         acc.aura = 0
-        local fastE = C.fastPrompt == true and C.lootAura ~= true
-        if (C.lootAura or fastE) and hrp then
-            local maxd = C.lootAura and (tonumber(C.auraRadius) or 10) or 9
+        if C.lootAura and hrp then
+            local maxd = tonumber(C.auraRadius) or 10
             local best, bd, bpos = nil, math.huge, nil
             for _, p in ipairs(prompts) do
                 if p.Parent and p.Enabled then
@@ -3324,11 +3384,9 @@ RunService.Heartbeat:Connect(function(dt)
                 end
             end
             auraTargetPos = bpos
-            if best and os.clock() - lastPromptFire > 0.08 then
-                if fastE or (C.lootAura and bd <= (tonumber(C.auraRadius) or 10) + 2) then
-                    lastPromptFire = os.clock()
-                    firePrompt(best)
-                end
+            if best and os.clock() - lastPromptFire > 0.08 and bd <= maxd + 2 then
+                lastPromptFire = os.clock()
+                firePrompt(best)
             end
         else
             auraTargetPos = nil
