@@ -115,9 +115,9 @@ local DEFAULTS = {
     -- combat :: camera aimbot
     aimbot = false, holdKey = "RightMouse", aimFovLimit = true, aimFovCircle = false,
     aimFov = 160, smoothMode = 5, aimBone = 1, aimDist = 600, wallShoot = true,
-    predict = true, bulletSpeed = 500, targetVehicles = false,
+    predict = true, bulletSpeed = 500, targetVehicles = false, aimPixelAim = true,
     -- combat :: weapon mods
-    noRecoil = false, noSpread = false, noSway = false, instantEquip = false,
+    noRecoil = false, noSpread = false, noSway = false, instantEquip = false, instantReload = false,
     fireRateBoost = false, fireRateMult = 1.5, punchBoost = false, punchMult = 2, noAimSlow = true,
     -- combat :: target filters
     teamCheck = true, wallCheck = true, aliveCheck = true, ignoreDowned = true, targetCars = true,
@@ -130,13 +130,13 @@ local DEFAULTS = {
     noclipBoostKey = "LeftShift", boostMult = 2.5,
     noclipCar = false, noclipCarKey = "None", carSpeed = 48, carMouseLock = true,
     antiFall = true, stopCar = true,
-    bhop = false, bhopBoost = 1.15, autoStrafe = false, autoStrafePower = 12, walkspeed = 16,
+    bhop = false, bhopBoost = 1.15, autoStrafe = false, autoStrafePower = 12, wsEnable = false, walkspeed = 16, maxSpeed = 60,
     -- visuals
     esp = false, espBoxes = true, espBoxFill = true, colorRole = true, espHealth = true, espDist = true,
     espNames = true, espThickness = 1.6, espTextSize = 13, espFillAlpha = 0.88,
     espMax = 3000,
     -- antiaim
-    antiaim = false, antiaimMode = 1, antiaimSpeed = 720,
+    antiaim = false, antiaimMode = 1, antiaimSpeed = 720, aaShowSpin = true,
     -- world
     fullbright = false, customTime = false, clock = 14, brightness = 2, noShadows = false, noFog = false,
     fogDensity = 0.15, fogHaze = 0, fogEdit = false, skycolor = 1, noDeathBlur = false, noBloom = false,
@@ -272,11 +272,16 @@ local RU = {
     ["Bullet Speed"] = "Скорость пули", ["Lock Mouse in Car"] = "Курсор в машине (лок)",
     ["Bhop"] = "Бхоп (авто-прыжок)", ["Bhop Boost"] = "Буст бхопа", ["Walk Speed"] = "Скорость бега",
     ["Auto Strafe"] = "Авто-стрейф", ["Auto Strafe Power"] = "Сила авто-стрейфа",
+    ["Max Speed"] = "Макс. скорость", ["Max Speed (server cap)"] = "Макс. скорость сервера",
+    ["Server max speed, best to use: 40-55"] = "Макс. скорость сервера, лучше юзать: 40–55",
+    ["Hold LShift to boost up to Max Speed"] = "Держи LShift — буст до макс. скорости",
+    ["Reset Settings"] = "Сбросить настройки", ["Reset"] = "Сброс",
     ["Aimbot Enabled"] = "Аимбот", ["Hold Key"] = "Клавиша удержания",
     ["Aimbot FOV Radius"] = "Радиус FOV аимбота", ["Smoothness"] = "Плавность",
     ["Aimbot Bone"] = "Кость аимбота", ["No Recoil"] = "Без отдачи",
     ["No Spread"] = "Без разброса", ["No Sway"] = "Без покачивания",
-    ["Instant Equip"] = "Мгновенная экипировка", ["Fire Rate Boost"] = "Ускорение стрельбы",
+    ["Instant Equip"] = "Мгновенная экипировка", ["Instant Reload"] = "Моментальная перезарядка",
+    ["Speed"] = "Скорость", ["Fire Rate Boost"] = "Ускорение стрельбы",
     ["Fire Rate Mult"] = "Множитель темпа", ["Punch Speed Boost"] = "Скорость удара",
     ["Punch Speed Mult"] = "Множитель удара", ["Team Check"] = "Проверка команды",
     ["Wall Check"] = "Проверка стен", ["Alive Check"] = "Только живые",
@@ -330,6 +335,7 @@ local RU = {
     ["Text Size"] = "Размер текста", ["Fill Transparency"] = "Прозрачность заливки",
     ["Neck"] = "Шея", ["Chest"] = "Грудь",
     ["ANTI-AIM"] = "АНТИ-АИМ", ["Anti-Aim"] = "Анти-аим", ["AA Mode"] = "Режим AA",
+    ["Show My Spin"] = "Показывать мой спин",
     ["Shoot Through Walls"] = "Стрельба сквозь стены", ["Aim Max Distance"] = "Макс. дистанция аима",
     ["Spin"] = "Спин", ["Jitter"] = "Джиттер", ["Random"] = "Рандом",
     ["AA Speed (°/s)"] = "Скорость AA (°/с)",
@@ -424,6 +430,33 @@ local function forceShot()
             if ch and ch.Parent then ch:SetAttribute("RRShotInput", nil) end
         end)
     end)
+end
+
+local VIM = nil
+pcall(function() VIM = game:GetService("VirtualInputManager") end)
+-- real mouse click at the screen center: the gun listens to mouse input; right button is held together with left
+-- (the game fires while aiming), plus the executor's own mouse functions as a second path
+local function clickShot()
+    local cam = Workspace.CurrentCamera
+    local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+    local cx, cy = vp.X / 2, vp.Y / 2
+    if VIM then
+        pcall(function()
+            VIM:SendMouseButtonEvent(cx, cy, 1, true, game, 0)
+            VIM:SendMouseButtonEvent(cx, cy, 0, true, game, 0)
+            VIM:SendMouseButtonEvent(cx, cy, 0, false, game, 0)
+            VIM:SendMouseButtonEvent(cx, cy, 1, false, game, 0)
+        end)
+    end
+    if type(mouse1click) == "function" then
+        pcall(function()
+            if type(mouse2press) == "function" then pcall(mouse2press) end
+            pcall(mouse1click)
+            task.delay(0.03, function()
+                pcall(function() if type(mouse2release) == "function" then pcall(mouse2release) end end)
+            end)
+        end)
+    end
 end
 
 local function setStatus(id, word)
@@ -1282,14 +1315,27 @@ do
                         local isShot = (os.clock() - lastShotInput) < 0.3 and dirv.Magnitude >= 20 and dirU:Dot(look) >= 0.88 and (origin - camPos).Magnitude < 45
                         if isShot then
                             if not silentPos then
-                                -- No Spread: straight along the camera look, no cone
+                                -- No Spread: aim exactly at the point the camera crosshair rests on (no cone, no self-hit)
                                 if C.noSpread then
-                                    if isRaycast then
-                                        args[2] = look * dirv.Magnitude
-                                    else
-                                        args[1] = Ray.new(origin, look * dirv.Magnitude)
+                                    local aimPoint = nil
+                                    internalRay = true
+                                    pcall(function()
+                                        pixelParams.FilterDescendantsInstances = LP.Character and { LP.Character } or {}
+                                        local res = Workspace:Raycast(camPos, look * 2000, pixelParams)
+                                        if res then aimPoint = res.Position end
+                                    end)
+                                    internalRay = false
+                                    if aimPoint == nil then aimPoint = camPos + look * 2000 end
+                                    local nd2 = aimPoint - origin
+                                    if nd2.Magnitude > 0.1 then
+                                        nd2 = nd2.Unit * dirv.Magnitude
+                                        if isRaycast then
+                                            args[2] = nd2
+                                        else
+                                            args[1] = Ray.new(origin, nd2)
+                                        end
+                                        return old(self, table.unpack(args, 1, args.n))
                                     end
-                                    return old(self, table.unpack(args, 1, args.n))
                                 end
                                 return old(self, ...)
                             end
@@ -1742,6 +1788,14 @@ local function updateFov()
         ox, oy = ap.X, ap.Y
     end)
     local cx, cy = vp.X / 2 - ox, vp.Y / 2 - oy
+    -- exact crosshair position (point straight ahead of the camera) in the layer's GUI space
+    pcall(function()
+        local sp = cam:WorldToScreenPoint(cam.CFrame.Position + cam.CFrame.LookVector * 50)
+        if sp and sp.Z > 0 then
+            cx = sp.X - ox
+            cy = sp.Y - oy
+        end
+    end)
     local function pickColor(v, fallback)
         local i = math.clamp(math.floor(tonumber(v) or fallback), 1, #FOV_COLORS)
         return FOV_COLORS[i] or FOV_COLORS[fallback] or FOV_COLORS[1]
@@ -2069,7 +2123,12 @@ local function buildUI()
     local groups = {}
     local function setGroupOpen(g, open)
         g.expanded = open and true or false
-        if g.arrow then pcall(function() g.arrow.Rotation = g.expanded and -90 or 90 end) end
+        if g.arrow then
+            pcall(function()
+                g.arrow.Text = g.expanded and "▼" or "▲"
+                g.arrow.TextColor3 = g.expanded and COL.blue or COL.muted
+            end)
+        end
         if applyFilter then pcall(applyFilter, curTab) end
     end
     local function openGroup(f, key)
@@ -2081,8 +2140,8 @@ local function buildUI()
         if meta.label then pcall(function() meta.label.Size = UDim2.new(1, -pad, 1, 0) end) end
         local arrow = N("TextButton", {
             AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -(noBind and 56 or 100), 0.5, 0), Size = UDim2.fromOffset(16, 20),
-            BackgroundTransparency = 1, Text = ">", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = COL.muted,
-            AutoButtonColor = false, Rotation = 90,
+            BackgroundTransparency = 1, Text = "▲", Font = Enum.Font.GothamBold, TextSize = 10, TextColor3 = COL.muted,
+            AutoButtonColor = false,
         }, f)
         local g = { parent = f, arrow = arrow, rows = {}, expanded = false, key = key }
         groups[#groups + 1] = g
@@ -2315,8 +2374,34 @@ local function buildUI()
         return box
     end
 
+    local function wNote(sc, textKey)
+        local f = N("Frame", { Size = UDim2.new(1, -14, 0, 18), BackgroundTransparency = 1, LayoutOrder = order(sc) }, sc)
+        N("TextLabel", {
+            Position = UDim2.fromOffset(6, 0), Size = UDim2.new(1, -8, 1, 0), BackgroundTransparency = 1,
+            Font = Enum.Font.Gotham, TextSize = 10, Text = T(textKey), TextColor3 = COL.muted,
+            TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+        }, f)
+        if activeGroup then activeGroup.rows[#activeGroup.rows + 1] = f end
+        regRow(sc, f, T(textKey))
+        return f
+    end
+
     local function doRebuild()
         task.defer(rebuildUI)
+    end
+
+    local function resetSettings()
+        for k, v in pairs(DEFAULTS) do
+            if type(v) == "table" then
+                C[k] = {}
+            else
+                C[k] = v
+            end
+        end
+        save(true)
+        pcall(applyWorld)
+        pcall(applyOptimizer)
+        doRebuild()
     end
 
     -- ===== VISUALS =====
@@ -2387,6 +2472,7 @@ local function buildUI()
     wKeybind(sc, "holdKey", "Hold Key")
     wCycler(sc, "smoothMode", "Smoothness", OPTS.smooth)
     wCycler(sc, "aimBone", "Aimbot Bone", OPTS.bones)
+    wToggle(sc, "aimPixelAim", "Pixel Aim", nil, true)
     wToggle(sc, "predict", "Aim Prediction", nil, true)
     wSlider(sc, "bulletSpeed", "Bullet Speed", 150, 1500, 25, "%d")
     wToggle(sc, "aimFovLimit", "Use FOV Limit", nil, true)
@@ -2407,6 +2493,7 @@ local function buildUI()
     openGroup(fAA, "antiaim")
     wCycler(sc, "antiaimMode", "AA Mode", OPTS.aamode)
     wSlider(sc, "antiaimSpeed", "AA Speed (°/s)", 90, 1800, 30, "%d")
+    wToggle(sc, "aaShowSpin", "Show My Spin", nil, true)
     closeGroup()
 
     -- ===== RAGE =====
@@ -2417,6 +2504,7 @@ local function buildUI()
     wToggle(sc, "noSway", "No Sway")
     wToggle(sc, "noAimSlow", "No Slow on Aim", nil, true)
     wToggle(sc, "instantEquip", "Instant Equip")
+    wToggle(sc, "instantReload", "Instant Reload")
     local fFire = wToggle(sc, "fireRateBoost", "Fire Rate Boost")
     openGroup(fFire, "fireRateBoost")
     wSlider(sc, "fireRateMult", "Fire Rate Mult", 0.5, 5, 0.05, "%.2f")
@@ -2447,12 +2535,18 @@ local function buildUI()
     wToggle(sc, "carMouseLock", "Lock Mouse in Car", nil, true)
     closeGroup()
     section(sc, "MOVEMENT")
-    wSlider(sc, "walkspeed", "Walk Speed", 8, 60, 1, "%d")
+    local fWs = wToggle(sc, "wsEnable", "Walk Speed")
+    openGroup(fWs, "wsEnable")
+    wSlider(sc, "walkspeed", "Speed", 8, 60, 1, "%d")
+    wSlider(sc, "maxSpeed", "Max Speed", 16, 120, 1, "%d")
+    wNote(sc, "Server max speed, best to use: 40-55")
+    closeGroup()
     local fBhop = wToggle(sc, "bhop", "Bhop")
     openGroup(fBhop, "bhop")
     wSlider(sc, "bhopBoost", "Bhop Boost", 1.0, 2.0, 0.05, "%.2f")
     wToggle(sc, "autoStrafe", "Auto Strafe")
     wSlider(sc, "autoStrafePower", "Auto Strafe Power", 4, 24, 1, "%d")
+    wNote(sc, "Hold LShift to boost up to Max Speed")
     closeGroup()
     section(sc, "QUICK VERTICAL MOVE")
     wButton(sc, "Surface Up to Floor [H]", "Surface Up", actionSurfaceUp)
@@ -2482,6 +2576,7 @@ local function buildUI()
     end)
     wButton(sc, "Collapse to Logo", "Collapse", function() setCollapsed(true) end)
     wButton(sc, "Unload Script", "Unload", function() unload() end, true)
+    wButton(sc, "Reset Settings", "Reset", function() resetSettings() end, true)
     section(sc, "CONFIGS")
     wInput(sc, "Config Name", cfgName, function(v) cfgName = v end)
     wButton(sc, "Save Config", "Save", function() profileSave(cfgName) end)
@@ -2583,15 +2678,16 @@ rebuildUI = function()
 end
 
 -- ====================== GLOBAL INPUT ======================
+local lastEUse = 0
 UserInputService.InputBegan:Connect(function(input, gp)
     if input.KeyCode ~= Enum.KeyCode.Unknown then heldKeys[input.KeyCode.Name] = true end
     if input.UserInputType == Enum.UserInputType.MouseButton1 then
         lastShotInput = os.clock()
     end
     if input.KeyCode == Enum.KeyCode.E then
-        local focused = nil
-        pcall(function() focused = UserInputService:GetFocusedTextBox() end)
-        if not focused then pcall(triggerNearPrompt, 11) end
+        -- only remember the press (anti-aim pauses near it); E itself is handled by the game's own ProximityPrompt,
+        -- which is instant because HoldDuration is zeroed — no double/auto triggering
+        lastEUse = os.clock()
     end
     if bindCapture then
         local k = bindCapture
@@ -2689,7 +2785,7 @@ RunService.RenderStepped:Connect(function()
             if (not hadSilentTarget) or (now - lastShot > interval) then
                 lastShot = now
                 lastShotInput = now
-                if type(mouse1click) == "function" then pcall(mouse1click) end
+                pcall(clickShot)
                 pcall(forceShot)
             end
         end
@@ -2772,6 +2868,20 @@ end
 pcall(function()
     RunService:BindToRenderStep("RRHUB_AIM", Enum.RenderPriority.Last.Value - 1, function(dt)
         if unloaded then return end
+        -- Anti-Aim: "Show My Spin" off -> your own view keeps facing the camera (the yaw spin stays on the replicated root)
+        if C.antiaim and C.aaShowSpin == false then
+            local chV, hrpV = getChar()
+            if chV and hrpV then
+                pcall(function()
+                    local camV = Workspace.CurrentCamera
+                    local f = camV and camV.CFrame.LookVector or Vector3.new(0, 0, -1)
+                    local flat = Vector3.new(f.X, 0, f.Z)
+                    if flat.Magnitude > 0.01 then
+                        hrpV.CFrame = CFrame.lookAt(hrpV.Position, hrpV.Position + flat.Unit)
+                    end
+                end)
+            end
+        end
         pcall(recoilStep, dt)
         if not C.aimbot then return end
         if not keyDown(tostring(C.holdKey)) then return end
@@ -2780,7 +2890,7 @@ pcall(function()
         local bone = OPTS.bones[math.floor(tonumber(C.aimBone) or 1)] or "Head"
         local t, pos = findTarget(bone, tonumber(C.aimFov) or 160, C.aimFovLimit == true)
         if t and pos then
-            if C.pixelAim then
+            if C.aimPixelAim then
                 local okp, wp = pcall(pixelAimPoint, cam, t.ch, pos)
                 if okp and wp then pos = wp end
             end
@@ -2797,6 +2907,7 @@ local acc = { npc = 0, prompt = 0, world = 0, aura = 0, e = 0, opt = 0, cloot = 
 local lastForceShot = 0
 local lastWeaponAttr, lastEquipAt = nil, 0
 local aaYaw, aaTimer, aaSide = 0, 0, 1
+local aaWasActive = false
 local aimBaseChar, aimBaseSpeed = nil, nil
 local noclipActive = false
 local noclipChar = nil
@@ -3154,11 +3265,13 @@ RunService.Heartbeat:Connect(function(dt)
         end
     end
 
-    -- walkspeed slider: applied every frame (only writes when it differs) + kills aim-slow
-    do
+    -- walk speed (Walk Speed toggle + Speed slider): applied every frame (only writes when it differs)
+    -- capped by Max Speed (the server-allowed ceiling)
+    if C.wsEnable then
         local chS, _, humS = getChar()
         if chS and humS then
-            local ws = tonumber(C.walkspeed) or 16
+            local cap = math.clamp(tonumber(C.maxSpeed) or 60, 8, 200)
+            local ws = math.clamp(tonumber(C.walkspeed) or 16, 8, cap)
             pcall(function()
                 if math.abs(humS.WalkSpeed - ws) > 0.05 then
                     humS.WalkSpeed = ws
@@ -3200,6 +3313,7 @@ RunService.Heartbeat:Connect(function(dt)
                 if now - lastForceShot > iv then
                     lastForceShot = now
                     lastShotInput = now
+                    clickShot()
                     forceShot()
                 end
             elseif hasGun and (C.fireRateBoost or equipWind) then
@@ -3209,8 +3323,21 @@ RunService.Heartbeat:Connect(function(dt)
                 if now - lastForceShot > iv then
                     lastForceShot = now
                     lastShotInput = now
+                    clickShot()
                     forceShot()
                 end
+            end
+        end
+    end
+
+    -- Instant Reload: the moment RRReloading appears — clear it so the weapon is ready again
+    if C.instantReload then
+        local chR = LP.Character
+        if chR then
+            local rel = nil
+            pcall(function() rel = chR:GetAttribute("RRReloading") end)
+            if rel == true then
+                pcall(function() chR:SetAttribute("RRReloading", false) end)
             end
         end
     end
@@ -3252,8 +3379,16 @@ RunService.Heartbeat:Connect(function(dt)
                 local seatedB = false
                 pcall(function() seatedB = humB.SeatPart ~= nil end)
                 if not badSt and not seatedB then
+                    local maxSpd = math.clamp(tonumber(C.maxSpeed) or 60, 16, 200)
+                    local shiftHeld = UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
                     local boost = math.clamp(tonumber(C.bhopBoost) or 1.15, 1, 2.0)
                     local baseSpd = (tonumber(humB.WalkSpeed) or 16) * boost
+                    if shiftHeld then
+                        -- hold LeftShift: boost up to the max allowed speed
+                        baseSpd = maxSpd
+                    else
+                        baseSpd = math.min(baseSpd, maxSpd)
+                    end
                     local mv = humB.MoveDirection
                     local moving = mv.Magnitude > 0.05
                     local kdW = UserInputService:IsKeyDown(Enum.KeyCode.W)
@@ -3276,7 +3411,7 @@ RunService.Heartbeat:Connect(function(dt)
                             if moving then
                                 local dir = mv.Unit
                                 if C.autoStrafe and lookFlat and kdW and not kdS then dir = lookFlat end
-                                local spd = math.max(baseSpd, curH.Magnitude)
+                                local spd = math.max(baseSpd, math.min(curH.Magnitude, maxSpd))
                                 local want = dir * spd
                                 hrpB.AssemblyLinearVelocity = Vector3.new(want.X, vel.Y, want.Z)
                             end
@@ -3291,7 +3426,7 @@ RunService.Heartbeat:Connect(function(dt)
                                 dir = lookFlat
                             end
                         end
-                        local spd = math.max(baseSpd, curH.Magnitude)
+                        local spd = math.max(baseSpd, math.min(curH.Magnitude, maxSpd))
                         local want = dir * spd
                         local alpha = 0.35
                         if C.autoStrafe then
@@ -3305,51 +3440,89 @@ RunService.Heartbeat:Connect(function(dt)
         end
     end
 
-    -- anti-aim: others see you spinning; your position & speed are untouched
-    if C.antiaim then
-        local chA, hrpA = getChar()
-        local aaSeated = false
-        local aaUnsafe = false
-        if chA then
+    -- anti-aim: others see you spinning; locally everything works —
+    -- it pauses near prompts / while you press E / while the game menu is open, and turns the character
+    -- back toward the camera so interactions & actions keep working
+    do
+        local function aaFaceCamera(hrpX)
+            if not hrpX then return end
             pcall(function()
-                local hA = chA:FindFirstChildOfClass("Humanoid")
-                aaSeated = hA ~= nil and hA.SeatPart ~= nil
-                if hA then
-                    local st = hA:GetState()
-                    if st == Enum.HumanoidStateType.Physics or st == Enum.HumanoidStateType.PlatformStanding or st == Enum.HumanoidStateType.FallingDown or st == Enum.HumanoidStateType.Dead or st == Enum.HumanoidStateType.Seated then
-                        aaUnsafe = true
-                    end
-                    if hA.PlatformStand or hA.Sit or hA.Health <= 0 then aaUnsafe = true end
-                end
-                local rt = string.lower(roleOf(LP, chA))
-                if rt:find("arrest", 1, true) or rt:find("cuff", 1, true) or rt:find("jail", 1, true) or rt:find("restrain", 1, true) or rt:find("задерж", 1, true) or rt:find("арест", 1, true) or rt:find("наручн", 1, true) then
-                    aaUnsafe = true
+                local camA = Workspace.CurrentCamera
+                local f = camA and camA.CFrame.LookVector or Vector3.new(0, 0, -1)
+                local flat = Vector3.new(f.X, 0, f.Z)
+                if flat.Magnitude > 0.01 then
+                    hrpX.CFrame = CFrame.lookAt(hrpX.Position, hrpX.Position + flat.Unit)
                 end
             end)
         end
-        if chA and hrpA and not aaSeated and not aaUnsafe then
-            local spd = tonumber(C.antiaimSpeed) or 720
-            local amode = math.floor(tonumber(C.antiaimMode) or 1)
-            if amode == 1 then
-                aaYaw = aaYaw + spd * dt
-                if aaYaw > 360 then aaYaw = aaYaw - 360 end
-            elseif amode == 2 then
-                aaTimer = aaTimer + dt
-                if aaTimer >= 0.08 then
-                    aaTimer = 0
-                    aaSide = -aaSide
-                end
-                aaYaw = aaSide * 120
-            else
-                aaTimer = aaTimer + dt
-                if aaTimer >= 0.15 then
-                    aaTimer = 0
-                    aaYaw = math.random(0, 359)
+        if C.antiaim then
+            local chA, hrpA = getChar()
+            local aaSeated = false
+            local aaUnsafe = false
+            local aaHold = false
+            if chA then
+                pcall(function()
+                    local hA = chA:FindFirstChildOfClass("Humanoid")
+                    aaSeated = hA ~= nil and hA.SeatPart ~= nil
+                    if hA then
+                        local st = hA:GetState()
+                        if st == Enum.HumanoidStateType.Physics or st == Enum.HumanoidStateType.PlatformStanding or st == Enum.HumanoidStateType.FallingDown or st == Enum.HumanoidStateType.Dead or st == Enum.HumanoidStateType.Seated then
+                            aaUnsafe = true
+                        end
+                        if hA.PlatformStand or hA.Sit or hA.Health <= 0 then aaUnsafe = true end
+                    end
+                    local rt = string.lower(roleOf(LP, chA))
+                    if rt:find("arrest", 1, true) or rt:find("cuff", 1, true) or rt:find("jail", 1, true) or rt:find("restrain", 1, true) or rt:find("задерж", 1, true) or rt:find("арест", 1, true) or rt:find("наручн", 1, true) then
+                        aaUnsafe = true
+                    end
+                    if LP:GetAttribute("RRMenuOpen") == true then aaHold = true end
+                end)
+                if hrpA then
+                    if UserInputService:IsKeyDown(Enum.KeyCode.E) or (os.clock() - lastEUse < 0.8) then aaHold = true end
+                    if not aaHold then
+                        for _, p in ipairs(prompts) do
+                            if p.Parent and p.Enabled then
+                                local pp = promptPos(p)
+                                if pp and (pp - hrpA.Position).Magnitude < 12 then
+                                    aaHold = true
+                                    break
+                                end
+                            end
+                        end
+                    end
                 end
             end
-            pcall(function()
-                hrpA.CFrame = CFrame.new(hrpA.Position) * CFrame.Angles(0, math.rad(aaYaw), 0)
-            end)
+            if chA and hrpA and not aaSeated and not aaUnsafe and not aaHold then
+                local spd = tonumber(C.antiaimSpeed) or 720
+                local amode = math.floor(tonumber(C.antiaimMode) or 1)
+                if amode == 1 then
+                    aaYaw = aaYaw + spd * dt
+                    if aaYaw > 360 then aaYaw = aaYaw - 360 end
+                elseif amode == 2 then
+                    aaTimer = aaTimer + dt
+                    if aaTimer >= 0.08 then
+                        aaTimer = 0
+                        aaSide = -aaSide
+                    end
+                    aaYaw = aaSide * 120
+                else
+                    aaTimer = aaTimer + dt
+                    if aaTimer >= 0.15 then
+                        aaTimer = 0
+                        aaYaw = math.random(0, 359)
+                    end
+                end
+                pcall(function()
+                    hrpA.CFrame = CFrame.new(hrpA.Position) * CFrame.Angles(0, math.rad(aaYaw), 0)
+                end)
+                aaWasActive = true
+            elseif aaWasActive then
+                aaWasActive = false
+                aaFaceCamera(hrpA)
+            end
+        elseif aaWasActive then
+            aaWasActive = false
+            aaFaceCamera(getHRP())
         end
     end
 
