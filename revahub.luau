@@ -1,12 +1,12 @@
 --[[
-    ROB RUSH HUB v2.0 | Compact
-    Clean rebuild — single-file Luau for GitHub raw.
+    IDCheats v1.0.0 — RobRush
+    Single-file Luau for GitHub raw. Author: IDCheats | t.me/alldcheats
 
     Usage:
       loadstring(game:HttpGet("https://raw.githubusercontent.com/sorrylomey/RobloxScripts/refs/heads/main/revahub.luau"))()
 
-    Tabs: Combat / Loot & Farm / Movement / Visuals / Settings
-    Menu bind: RightShift (rebind in Settings). Collapse turns the menu into the RR logo.
+    Tabs: Visuals / Aim / Rage / Settings
+    Menu bind: RightShift (rebind in Settings). Collapse turns the menu into the IDCheats logo.
 ]]
 
 local Players = game:GetService("Players")
@@ -18,6 +18,12 @@ local Workspace = game:GetService("Workspace")
 local Lighting = game:GetService("Lighting")
 
 local LP = Players.LocalPlayer
+
+-- branding / version (bump VERSION every update)
+local BRAND = "IDCheats"
+local VERSION = "1.0.0"
+local TG_LINK = "t.me/alldcheats"
+local GAME_NAME = "RobRush"
 
 -- cross-reload cleanup (teleport/autoexec rerun leaves old Drawing objects otherwise)
 local G = (type(getgenv) == "function" and getgenv()) or _G
@@ -247,18 +253,25 @@ end
 local cfgName = "cfg1"
 
 local function profilesWrite()
-    fs.write(PROFILES_FILE, HttpService:JSONEncode(Profiles))
+    local ok, data = pcall(function() return HttpService:JSONEncode(Profiles) end)
+    if ok and type(data) == "string" then
+        fs.write(PROFILES_FILE, data)
+    else
+        print("[IDCheats] profiles encode error: " .. tostring(data))
+    end
 end
 
 local function profileSave(name)
-    name = tostring(name or "")
-    if name == "" then return false end
+    name = tostring(name or ""):match("^%s*(.-)%s*$") or ""
+    if name == "" then name = "cfg1" end
     local snap = {}
     for k, v in pairs(DEFAULTS) do
-        if k ~= "binds" then snap[k] = C[k] end
+        local val = C[k]
+        if k ~= "binds" and type(val) ~= "table" then snap[k] = val end
     end
     Profiles[name] = snap
     profilesWrite()
+    cfgName = name
     return true
 end
 
@@ -2133,22 +2146,26 @@ local function buildUI()
         end))
     end
 
-    -- brand: RR tile + Rob Rush + telegram link (click copies)
-    local brand = N("Frame", { Position = UDim2.fromOffset(12, 11), Size = UDim2.fromOffset(32, 32), BackgroundColor3 = COL.bg, BackgroundTransparency = 0.25, BorderSizePixel = 0 }, sideBg)
+    -- brand: ID tile + IDCheats + RobRush + telegram link (click copies)
+    local brand = N("Frame", { Position = UDim2.fromOffset(12, 9), Size = UDim2.fromOffset(32, 32), BackgroundColor3 = COL.bg, BackgroundTransparency = 0.25, BorderSizePixel = 0 }, sideBg)
     corner(brand, 9)
-    N("TextLabel", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Font = Enum.Font.GothamBlack, TextSize = 13, Text = "RR", TextColor3 = WHITE }, brand)
+    N("TextLabel", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Font = Enum.Font.GothamBlack, TextSize = 13, Text = "ID", TextColor3 = WHITE }, brand)
     N("TextLabel", {
-        Position = UDim2.fromOffset(52, 10), Size = UDim2.fromOffset(102, 16), BackgroundTransparency = 1,
-        Font = Enum.Font.GothamBold, TextSize = 14, Text = "Rob Rush", TextColor3 = WHITE, TextXAlignment = Enum.TextXAlignment.Left,
+        Position = UDim2.fromOffset(52, 6), Size = UDim2.fromOffset(104, 15), BackgroundTransparency = 1,
+        Font = Enum.Font.GothamBold, TextSize = 14, Text = BRAND, TextColor3 = WHITE, TextXAlignment = Enum.TextXAlignment.Left,
+    }, sideBg)
+    N("TextLabel", {
+        Position = UDim2.fromOffset(52, 21), Size = UDim2.fromOffset(104, 12), BackgroundTransparency = 1,
+        Font = Enum.Font.Gotham, TextSize = 9, Text = GAME_NAME, TextColor3 = COL.text, TextXAlignment = Enum.TextXAlignment.Left,
     }, sideBg)
     local tgLink = N("TextButton", {
-        Position = UDim2.fromOffset(52, 27), Size = UDim2.fromOffset(102, 14), BackgroundTransparency = 1,
-        Text = "t.me/wzeqq", Font = Enum.Font.Gotham, TextSize = 10, TextColor3 = COL.text, TextXAlignment = Enum.TextXAlignment.Left, AutoButtonColor = false,
+        Position = UDim2.fromOffset(52, 33), Size = UDim2.fromOffset(104, 13), BackgroundTransparency = 1,
+        Text = TG_LINK, Font = Enum.Font.Gotham, TextSize = 9, TextColor3 = COL.text, TextXAlignment = Enum.TextXAlignment.Left, AutoButtonColor = false,
     }, sideBg)
     tgLink.MouseButton1Click:Connect(function()
-        pcall(function() if type(setclipboard) == "function" then setclipboard("t.me/wzeqq") end end)
+        pcall(function() if type(setclipboard) == "function" then setclipboard(TG_LINK) end end)
         tgLink.Text = T("Copied")
-        task.delay(1.2, function() pcall(function() tgLink.Text = "t.me/wzeqq" end) end)
+        task.delay(1.2, function() pcall(function() tgLink.Text = TG_LINK end) end)
     end)
 
     -- search
@@ -2231,6 +2248,12 @@ local function buildUI()
     local pageTitle = N("TextLabel", {
         Position = UDim2.fromOffset(SIDE + 16, 15), Size = UDim2.fromOffset(220, 24), BackgroundTransparency = 1,
         Font = Enum.Font.GothamBold, TextSize = 18, Text = "", TextColor3 = COL.text, TextXAlignment = Enum.TextXAlignment.Left,
+    }, root)
+    -- version badge (top-right, left of the window buttons)
+    N("TextLabel", {
+        AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -76, 0, 19), Size = UDim2.fromOffset(90, 14), BackgroundTransparency = 1,
+        Font = Enum.Font.GothamSemibold, TextSize = 10, Text = "v" .. VERSION .. "  |  " .. BRAND, TextColor3 = COL.muted,
+        TextXAlignment = Enum.TextXAlignment.Right,
     }, root)
     local function winBtn(posX, glyph, fn, danger)
         local b = N("TextButton", {
@@ -2543,7 +2566,10 @@ local function buildUI()
         corner(b, 6)
         N("TextLabel", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 11, Text = T(btnKey), TextColor3 = danger and WHITE or COL.bg }, b)
         b.MouseButton1Click:Connect(function()
-            if fn then pcall(fn) end
+            if fn then
+                local okB, errB = pcall(fn)
+                if not okB then print("[IDCheats] button error: " .. tostring(errB)) end
+            end
         end)
         regRow(sc, f, T(labelKey))
         return f
@@ -2840,7 +2866,7 @@ local function buildUI()
     corner(ldot, 5)
     N("TextLabel", {
         Position = UDim2.fromOffset(42, 0), Size = UDim2.new(1, -46, 1, 0), BackgroundTransparency = 1,
-        Font = Enum.Font.GothamBold, TextSize = 14, Text = "Rob Rush", TextColor3 = WHITE,
+        Font = Enum.Font.GothamBold, TextSize = 14, Text = BRAND, TextColor3 = WHITE,
         TextXAlignment = Enum.TextXAlignment.Left,
     }, logoBtn)
 
@@ -3920,6 +3946,12 @@ local function queueCode(code)
 end
 
 -- ====================== INIT ======================
+-- player removed from the DataModel (teleport / leave): stop all loops cleanly instead of touching dead services
+pcall(function()
+    LP.AncestryChanged:Connect(function(_, parent)
+        if not parent then unloaded = true end
+    end)
+end)
 buildUI()
 G.__RRHUB_KILL = function()
     pcall(unload)
@@ -3936,4 +3968,4 @@ if AUTO.autoQueue then
     queued = ok and res == true
 end
 
-print(string.format("[revahub] ready | Rob Rush Hub v2.0 | executor=%s | place=%d | queue=%s", ExecName, game.PlaceId, queued and "armed" or "n/a"))
+print(string.format("[IDCheats] ready | %s v%s | %s | executor=%s | place=%d | queue=%s", BRAND, VERSION, GAME_NAME, ExecName, game.PlaceId, queued and "armed" or "n/a"))
