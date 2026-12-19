@@ -207,14 +207,31 @@ do
     end)
 end
 
+-- throttled save with a delayed flush: the last change is never lost even if no further save() comes
 local lastSave = 0
-local function save(force)
-    local now = os.clock()
-    if not force and now - lastSave < 0.4 then return end
-    lastSave = now
+local savePending = false
+local function saveNow()
+    lastSave = os.clock()
+    savePending = false
     local out = {}
     for k, v in pairs(DEFAULTS) do out[k] = C[k] end
     fs.write(CFG_FILE, HttpService:JSONEncode(out))
+end
+local function save(force)
+    if force then
+        saveNow()
+        return
+    end
+    if os.clock() - lastSave >= 0.4 then
+        saveNow()
+        return
+    end
+    if not savePending then
+        savePending = true
+        task.delay(0.45, function()
+            if savePending then saveNow() end
+        end)
+    end
 end
 
 -- ====================== CONFIG PROFILES ======================
@@ -888,7 +905,8 @@ local function roleLabel(cls)
     return "Civilian"
 end
 
-local function weaponOf(p, ch)
+local weaponCache = setmetatable({}, { __mode = "k" })
+local function weaponOfRaw(p, ch)
     local name = ""
     pcall(function()
         local tool = ch:FindFirstChildOfClass("Tool")
@@ -925,18 +943,34 @@ local function weaponOf(p, ch)
     return name
 end
 
+-- cached 0.3s per player: weaponOf reads GetAttributes of the character + player every ESP frame otherwise
+local function weaponOf(p, ch)
+    local now = os.clock()
+    local c = weaponCache[p]
+    if c and c.ch == ch and now - c.t < 0.3 then return c.v end
+    local v = weaponOfRaw(p, ch)
+    weaponCache[p] = { ch = ch, t = now, v = v }
+    return v
+end
+
 local function armorOf(p, ch)
-    local v = nil
+    local v, mx = nil, nil
     pcall(function()
-        v = ch:GetAttribute("Armor") or ch:GetAttribute("Armour") or ch:GetAttribute("armor") or ch:GetAttribute("ArmourValue")
-        if v == nil then v = p:GetAttribute("Armor") or p:GetAttribute("Armour") end
+        v = ch:GetAttribute("RRArmor") or ch:GetAttribute("Armor") or ch:GetAttribute("Armour") or ch:GetAttribute("armor") or ch:GetAttribute("ArmourValue")
+        mx = ch:GetAttribute("RRArmorMax") or ch:GetAttribute("ArmorMax") or ch:GetAttribute("ArmourMax")
+        if v == nil then v = p:GetAttribute("RRArmor") or p:GetAttribute("Armor") or p:GetAttribute("Armour") end
+        if mx == nil then mx = p:GetAttribute("RRArmorMax") or p:GetAttribute("ArmorMax") end
         if v == nil then
             local nv = ch:FindFirstChild("Armor", true) or ch:FindFirstChild("Armour", true)
             if nv and nv:IsA("ValueBase") then v = nv.Value end
         end
     end)
-    if type(v) == "number" then return math.floor(v) end
-    return nil
+    if type(v) == "number" then
+        local maxv = tonumber(mx) or 100
+        if maxv <= 0 then maxv = 100 end
+        return math.floor(v), maxv
+    end
+    return nil, nil
 end
 
 local function updateESP()
@@ -980,7 +1014,7 @@ local function updateESP()
                             e.fill.Color = col
                             e.fill.Position = Vector2.new(bx, y1)
                             e.fill.Size = Vector2.new(w, h)
-                            e.fill.Transparency = math.clamp(tonumber(C.espFillAlpha) or 0.84, 0.3, 0.97)
+                            e.fill.Transparency = math.clamp(tonumber(C.espFillAlpha) or 0.84, 0.3, 0.99)
 
                             e.box.Visible = C.espBoxes == true
                             e.box.Color = col
@@ -997,8 +1031,8 @@ local function updateESP()
                             e.hpFill.Size = Vector2.new(3, h * frac)
                             e.hpFill.Color = Color3.fromRGB(math.floor(255 * (1 - frac)), math.floor(255 * frac), 70)
 
-                            local armor = armorOf(p, ch)
-                            local afrac = armor and math.clamp(armor / 100, 0, 1) or nil
+                            local armor, armorMax = armorOf(p, ch)
+                            local afrac = (armor and armorMax) and math.clamp(armor / armorMax, 0, 1) or nil
                             e.armBack.Visible = C.espHealth == true and afrac ~= nil
                             e.armBack.Position = Vector2.new(bx - 12, y1)
                             e.armBack.Size = Vector2.new(3, h)
@@ -1147,25 +1181,50 @@ local function passFilters(t)
     return true
 end
 
+-- target list buffer: entries are reused per player / npc / car (no boxes allocated every call,
+-- called twice per frame: silent and aimbot)
+local targetBuf = {}
+local playerTargetCache = setmetatable({}, { __mode = "k" })
+local npcTargetCache = setmetatable({}, { __mode = "k" })
+local carTargetCache = setmetatable({}, { __mode = "k" })
+
 local function getTargets()
-    local list = {}
+    local list = targetBuf
+    for i = #list, 1, -1 do list[i] = nil end
     for _, p in ipairs(Players:GetPlayers()) do
         if p ~= LP and p.Character then
             local ch = p.Character
             local hum = ch:FindFirstChildOfClass("Humanoid")
-            if hum then list[#list + 1] = { ch = ch, hum = hum, plr = p } end
+            if hum then
+                local e = playerTargetCache[p]
+                if not e then e = { plr = p }; playerTargetCache[p] = e end
+                e.ch = ch
+                e.hum = hum
+                e.plr = p
+                list[#list + 1] = e
+            end
         end
     end
     if C.targetNpcs then
         for _, ch in ipairs(npcChars) do
             local hum = ch:FindFirstChildOfClass("Humanoid")
-            if hum then list[#list + 1] = { ch = ch, hum = hum, plr = nil } end
+            if hum then
+                local e = npcTargetCache[ch]
+                if not e then e = { plr = nil }; npcTargetCache[ch] = e end
+                e.ch = ch
+                e.hum = hum
+                list[#list + 1] = e
+            end
         end
     end
     if C.targetVehicles then
         for _, v in ipairs(vehicleList) do
             if v.part and v.part.Parent then
-                list[#list + 1] = { isCar = true, model = v.model, part = v.part }
+                local e = carTargetCache[v.model]
+                if not e then e = { isCar = true }; carTargetCache[v.model] = e end
+                e.model = v.model
+                e.part = v.part
+                list[#list + 1] = e
             end
         end
     end
@@ -1398,12 +1457,13 @@ do
             local old
             old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
                 local m = getnamecallmethod()
-                if (silentPos or C.noSpread == true) and not internalRay and (m == "Raycast" or m == "FindPartOnRay" or m == "FindPartOnRayWithIgnoreList" or m == "FindPartOnRayWithWhitelist") then
+                -- early time-window check: no table.pack / arg parsing for the 99% of raycasts that are not shots
+                if (silentPos or C.noSpread == true) and not internalRay and (os.clock() - lastShotInput) < 0.3 and (m == "Raycast" or m == "FindPartOnRay" or m == "FindPartOnRayWithIgnoreList" or m == "FindPartOnRayWithWhitelist") then
                     local cam = Workspace.CurrentCamera
                     local look = cam and cam.CFrame.LookVector or Vector3.new(0, 0, -1)
                     local camPos = cam and cam.CFrame.Position or Vector3.new(0, 0, 0)
                     local args = table.pack(...)
-                    local isRaycast = (m == "Raycast" or m == "FindPartOnRay")
+                    local isRaycast = (m == "Raycast")
                     local origin, dirv
                     if isRaycast then
                         origin, dirv = args[1], args[2]
@@ -1751,6 +1811,7 @@ end
 
 pcall(function()
     Workspace.DescendantAdded:Connect(function(d)
+        if unloaded then return end
         if d:IsA("ProximityPrompt") then addPrompt(d) end
     end)
     Workspace.DescendantRemoving:Connect(function(d)
@@ -3114,14 +3175,18 @@ local function finishNoclip(char, hrp, hum)
             pcall(function() params.FilterType = Enum.RaycastFilterType.Blacklist end)
         end
         params.FilterDescendantsInstances = { char }
+        internalRay = true
         local ok, hit = pcall(function() return Workspace:Raycast(hrp.Position, Vector3.new(0, -14, 0), params) end)
+        internalRay = false
         if ok and hit then
             if (hrp.Position.Y - hit.Position.Y) <= 8 then
                 hrp.CFrame = hrp.CFrame + Vector3.new(0, hit.Position.Y + 3 - hrp.Position.Y, 0)
             end
         else
             -- no floor below -> probably under the map: pull up through the surface
+            internalRay = true
             local ok2, hit2 = pcall(function() return Workspace:Raycast(hrp.Position, Vector3.new(0, 90, 0), params) end)
+            internalRay = false
             if ok2 and hit2 then
                 hrp.CFrame = hrp.CFrame + Vector3.new(0, hit2.Position.Y + 3.5 - hrp.Position.Y, 0)
             end
@@ -3176,13 +3241,17 @@ local function finishCarNoclip()
         end
         params.FilterDescendantsInstances = carTarget and { carTarget } or {}
         local deltaY = 0
+        internalRay = true
         local ok, hit = pcall(function() return Workspace:Raycast(rp.Position, Vector3.new(0, -16, 0), params) end)
+        internalRay = false
         if ok and hit then
             if (rp.Position.Y - hit.Position.Y) <= 10 then
                 deltaY = hit.Position.Y + 4 - rp.Position.Y
             end
         else
+            internalRay = true
             local ok2, hit2 = pcall(function() return Workspace:Raycast(rp.Position, Vector3.new(0, 120, 0), params) end)
+            internalRay = false
             if ok2 and hit2 then
                 deltaY = hit2.Position.Y + 4.5 - rp.Position.Y
             end
